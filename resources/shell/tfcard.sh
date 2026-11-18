@@ -19,8 +19,13 @@ case "$BOARD_ID" in
         DEV_NODE="/dev/mmcblk2"
         ;;
     *)
-        # 默认匹配规则：查找系统中非 eMMC 的 SD/TF 块设备 (排除 eMMC 的 mmcblk0/boot0 等)
-        DEV_NODE=$(ls /dev/mmcblk[1-9] 2>/dev/null | head -n 1)
+        # Sige1等未固定编号的板型按SD类型查找，避免把eMMC当作TF卡。
+        DEV_NODE=""
+        for BLOCK in /sys/class/block/mmcblk*; do
+            [ "$(cat "$BLOCK/device/type" 2>/dev/null)" = SD ] || continue
+            DEV_NODE="/dev/${BLOCK##*/}"
+            break
+        done
         ;;
 esac
 

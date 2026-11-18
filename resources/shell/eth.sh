@@ -9,6 +9,23 @@ echo "[INFO] 当前检测到的 BOARD_ID: [$BOARD_ID]"
 
 # 2. 根据 BOARD_ID 动态配置网口参数（请按实际板卡需求修改）
 case "$BOARD_ID" in
+    "armsom-sige1")
+        # GMAC1为千兆口，RTL8125为2.5G口；按驱动节点取实际网卡名。
+        case "${1:-1000}" in
+            1000)
+                NET_PATH="/sys/bus/platform/drivers/rk_gmac-dwmac/*/net/*"
+                EXPECTED_SPEED=1000
+                TARGET_IP="192.168.10.1"
+                ;;
+            2500)
+                NET_PATH="/sys/bus/pci/drivers/r8169/*/net/*"
+                EXPECTED_SPEED=""  # 此口只检查 IPv4 和公网连通性
+                TARGET_IP="223.5.5.5"
+                ;;
+            *) echo "[FAIL] 参数应为1000或2500"; exit 1 ;;
+        esac
+        IFACE=$(ls -d $NET_PATH 2>/dev/null | awk -F/ 'NR == 1 {print $NF}')
+        ;;
     "armsom-aim7-io")
         IFACE="end0"
         EXPECTED_SPEED=1000
@@ -53,10 +70,14 @@ case "$BOARD_ID" in
         ;;
 esac
 
-echo "[INFO] 测试网口: $IFACE, 预期速率: ${EXPECTED_SPEED}Mbps, 目标网关: $TARGET_IP"
+if [ -n "$EXPECTED_SPEED" ]; then
+    echo "[INFO] 测试网口: $IFACE, 预期速率: ${EXPECTED_SPEED}Mbps, 目标网关: $TARGET_IP"
+else
+    echo "[INFO] 测试网口: $IFACE，要求获取 IPv4 地址并能访问公网"
+fi
 
 # 3. 检测网卡节点是否存在
-if [ ! -d "/sys/class/net/$IFACE" ]; then
+if [ -z "$IFACE" ] || [ ! -d "/sys/class/net/$IFACE" ]; then
     echo "[FAIL] 网卡 $IFACE 不存在"
     exit 1
 fi
@@ -74,12 +95,15 @@ SPEED=$(cat /sys/class/net/$IFACE/speed 2>/dev/null)
 DUPLEX=$(cat /sys/class/net/$IFACE/duplex 2>/dev/null)
 echo "[INFO] 实际协商速率: ${SPEED} Mbps, 双工: ${DUPLEX}"
 
-if [ "$BOARD_ID" = "armsom-aim7-io" ] && [ "$SPEED" != "$EXPECTED_SPEED" ]; then
-    echo "[FAIL] 网口协商速率 ${SPEED}Mbps，要求 ${EXPECTED_SPEED}Mbps"
-    exit 1
-fi
-if [ "$SPEED" -lt "$EXPECTED_SPEED" ]; then
-    echo "[WARN] 网口速率异常 (实际: ${SPEED}M, 预期: ${EXPECTED_SPEED}M)"
+if [ -n "$EXPECTED_SPEED" ]; then
+    if { [ "$BOARD_ID" = "armsom-aim7-io" ] || [ "$BOARD_ID" = "armsom-sige1" ]; } &&
+       [ "$SPEED" != "$EXPECTED_SPEED" ]; then
+        echo "[FAIL] 网口协商速率 ${SPEED}Mbps，要求 ${EXPECTED_SPEED}Mbps"
+        exit 1
+    fi
+    if [ "$SPEED" -lt "$EXPECTED_SPEED" ]; then
+        echo "[WARN] 网口速率异常 (实际: ${SPEED}M, 预期: ${EXPECTED_SPEED}M)"
+    fi
 fi
 
 # 6. 检测 IPv4 地址获取情况
@@ -95,6 +119,13 @@ if [ "$BOARD_ID" = "armsom-aim7-io" ]; then
     [ -n "$TARGET_IP" ] && ping -I "$IFACE" -c 3 -W 2 "$TARGET_IP" || {
         echo "[FAIL] 有线网关通信失败"; exit 1;
     }
+elif [ -z "$EXPECTED_SPEED" ]; then
+    if ! ping -4 -n -I "$IFACE" -c 2 -W 2 "$TARGET_IP" >/dev/null 2>&1 &&
+       [ "$(curl -4 -s --noproxy '*' --interface "if!$IFACE" --max-time 5 -o /dev/null -w '%{http_code}' https://connectivitycheck.platform.hicloud.com/generate_204)" != 204 ]; then
+        echo "[FAIL] $IFACE 已获取 IPv4 地址，但公网连通性检测失败"
+        exit 1
+    fi
+    echo "[PASS] $IFACE 可以访问公网"
 fi
 
 echo "=== 板卡 [$BOARD_ID] 网口 [$IFACE] 测试完成：PASS ==="

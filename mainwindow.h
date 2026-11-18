@@ -13,6 +13,9 @@ QT_BEGIN_NAMESPACE
 namespace Ui { class MainWindow; }
 QT_END_NAMESPACE
 
+constexpr int Sige1Board = 8;
+int getBoardCondition();
+
 enum TestType {
     AUTO_TEST,
     MANUAL_TEST
@@ -31,7 +34,7 @@ class MainWindow : public QMainWindow
     Q_OBJECT
 
 public:
-    MainWindow(QWidget *parent = nullptr);
+    explicit MainWindow(int boardCondition, QWidget *parent = nullptr);
     ~MainWindow();
 
 protected:
@@ -63,7 +66,7 @@ private:
 
     AgingWidget *aging = nullptr;
     Ui::MainWindow *ui;
-    int condition = -1;
+    const int condition;
     int m_runningThreadsCount = 0;
 };
 

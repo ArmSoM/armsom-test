@@ -28,6 +28,8 @@ int getBoardCondition()
     // Check every compatible entry before the legacy SoC-prefix parsing.
     for (const QByteArray &entry : data.split('\0')) {
         const QString compatibleId = QString::fromUtf8(entry).trimmed().section(',', -1);
+        if (compatibleId == "rk3528-armsom-sige1" || compatibleId == "rk3588-armsom-sige1"
+                || compatibleId == "armsom-sige1") return Sige1Board;
         if (compatibleId == "rk3588-armsom-aim7-io" || compatibleId == "armsom-aim7-io") return 7;
         if (compatibleId == "sige6" || compatibleId == "armsom-sige6"
                 || compatibleId.endsWith("-sige6")) {
@@ -148,6 +150,19 @@ QList<TestItem> getTestListByBoard(int condition)
                 {"40PIN测试", MANUAL_TEST, "", SLOT(on_gpiopass_clicked()), nullptr}
             };
             break;
+        case Sige1Board: // armsom-sige1: RK3528, two USB2 ports and two Ethernet ports.
+            items = {
+                {"USB测试", AUTO_TEST, "sudo sh /opt/armsomtest/shell/usb.sh", nullptr, nullptr},
+                {"千兆网口", AUTO_TEST, "sudo sh /opt/armsomtest/shell/eth.sh 1000", nullptr, nullptr},
+                {"2.5G网口", AUTO_TEST, "sudo sh /opt/armsomtest/shell/eth.sh 2500", nullptr, nullptr},
+                {"WIFI测试", AUTO_TEST, "sudo sh /opt/armsomtest/shell/wifi.sh", nullptr, nullptr},
+                {"BT测试", AUTO_TEST, "sudo sh /opt/armsomtest/shell/bt.sh", nullptr, nullptr},
+                {"RTC测试", AUTO_TEST, "sudo sh /opt/armsomtest/shell/rtc.sh", nullptr, nullptr},
+                {"TFCARD测试", AUTO_TEST, "sudo sh /opt/armsomtest/shell/tfcard.sh", nullptr, nullptr},
+                {"音频测试", AUTO_TEST, "sudo sh /opt/armsomtest/shell/audio.sh", nullptr, nullptr},
+                {"40PIN测试", MANUAL_TEST, "", SLOT(on_gpiopass_clicked()), nullptr}
+            };
+            break;
         default: // 默认未知板卡配置
             items = {
                 {"USB测试",     AUTO_TEST,   "sudo sh /opt/armsomtest/shell/usb.sh",    nullptr, nullptr},
@@ -161,9 +176,10 @@ QList<TestItem> getTestListByBoard(int condition)
 }
 
 // --- MainWindow 实现 ---
-MainWindow::MainWindow(QWidget *parent)
+MainWindow::MainWindow(int boardCondition, QWidget *parent)
     : QMainWindow(parent)
     , ui(new Ui::MainWindow)
+    , condition(boardCondition)
 {
     ui->setupUi(this);
     initUI();
@@ -177,9 +193,6 @@ MainWindow::~MainWindow()
 
 void MainWindow::initUI()
 {
-    // 1. 获取并存储 condition
-    this->condition = getBoardCondition();
-
     // 2. 根据 condition 显示对应的板卡图片
     switch (this->condition) {
         case 1:
@@ -203,6 +216,11 @@ void MainWindow::initUI()
         case 7:
             ui->label_2->setScaledContents(false);
             ui->label_2->setPixmap(QPixmap(":/images/armsom-aim7.png").scaled(
+                ui->label_2->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            break;
+        case Sige1Board:
+            ui->label_2->setScaledContents(false);
+            ui->label_2->setPixmap(QPixmap(":/images/armsom-sige1.jpg").scaled(
                 ui->label_2->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
             break;
         default:
@@ -296,7 +314,7 @@ void MainWindow::initTestTable(int condition)
                 this->setRowTestResult(row, true); // 触发更新 UI 状态
             });
 
-            if ((condition == 1 || condition == 2 || condition == 4 || condition == 5 || condition == 6 || condition == 7)
+            if ((condition == 1 || condition == 2 || condition == 4 || condition == 5 || condition == 6 || condition == 7 || condition == Sige1Board)
                     && item.name == QStringLiteral("40PIN测试")) {
                 auto *controls = new QWidget(ui->tableWidget);
                 auto *layout = new QHBoxLayout(controls);
@@ -486,7 +504,7 @@ void MainWindow::on_gpiopass_clicked() {}
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
-    if (condition == 7 && m_runningThreadsCount > 0) {
+    if ((condition == 7 || condition == Sige1Board) && m_runningThreadsCount > 0) {
         event->ignore();
         return;
     }

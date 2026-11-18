@@ -6,6 +6,9 @@ BOARD_ID=$(cat /proc/device-tree/compatible 2>/dev/null | tr '\0' '\n' | head -1
 
 # 2. 根据 BOARD_ID 匹配 RTC 芯片所在的 I2C 总线标识
 case "$BOARD_ID" in
+    "armsom-sige1")
+        rtc_string="rtc-hym8563 0-0051"
+        ;;
     "armsom-aim7-io")
         rtc_string="rtc-hym8563 4-0051"
         ;;

@@ -29,6 +29,15 @@ BOARD_ID=$(tr '\0' '\n' < /proc/device-tree/compatible | head -1 | cut -d, -f2)
 case "$BOARD_ID" in rk[0-9]*-*) BOARD_ID=${BOARD_ID#*-} ;; esac
 
 case "$BOARD_ID" in
+    armsom-sige1)
+        # Sige1 V1.2 第7/14/26页，物理PIN:GPIO：
+        # 7:1 11:0 12:133 19:138 21:139 23:140 24:142 26:145
+        # 32:144 33:143 35:134 40:135。
+        # 排除 PIN3/5（I2C1）、8/10（UART0调试）、27/28（I2C0/RTC）。
+        # PIN13/15/16/18/22/29/31/36/37未连接；PIN38的R3116默认NC。
+        # 电源/GND不操作；SPI/I2S/PWM overlay占用时由公共函数自动跳过。
+        GPIO40="1 0 133 138 139 140 142 145 144 143 134 135"
+        ;;
     armsom-aim7-io)
         # Omit PIN3/5,11/36,15,27/28,31/33 (RTC/cameras), PIN32 (LCD).
         GPIO40="128 46 47 129 58 61 59 42 41 56 43 44 45 103 130 57 133 137"
