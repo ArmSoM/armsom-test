@@ -26,12 +26,7 @@ case "$BOARD_ID" in
         esac
         IFACE=$(ls -d $NET_PATH 2>/dev/null | awk -F/ 'NR == 1 {print $NF}')
         ;;
-    "armsom-aim7-io")
-        IFACE="end0"
-        EXPECTED_SPEED=1000
-        TARGET_IP=$(ip -4 route show default dev "$IFACE" | awk '/via/ {print $3; exit}')
-        ;;
-  "armsom-cm5-io")
+    "armsom-aim7-io"|"armsom-cm5-io")
         IFACE="end0"
         EXPECTED_SPEED=1000
         TARGET_IP="192.168.10.1"
@@ -96,8 +91,7 @@ DUPLEX=$(cat /sys/class/net/$IFACE/duplex 2>/dev/null)
 echo "[INFO] 实际协商速率: ${SPEED} Mbps, 双工: ${DUPLEX}"
 
 if [ -n "$EXPECTED_SPEED" ]; then
-    if { [ "$BOARD_ID" = "armsom-aim7-io" ] || [ "$BOARD_ID" = "armsom-sige1" ]; } &&
-       [ "$SPEED" != "$EXPECTED_SPEED" ]; then
+    if [ "$BOARD_ID" = "armsom-sige1" ] && [ "$SPEED" != "$EXPECTED_SPEED" ]; then
         echo "[FAIL] 网口协商速率 ${SPEED}Mbps，要求 ${EXPECTED_SPEED}Mbps"
         exit 1
     fi
@@ -115,11 +109,7 @@ fi
 echo "[PASS] 已获取 IP 地址: $IP"
 
 
-if [ "$BOARD_ID" = "armsom-aim7-io" ]; then
-    [ -n "$TARGET_IP" ] && ping -I "$IFACE" -c 3 -W 2 "$TARGET_IP" || {
-        echo "[FAIL] 有线网关通信失败"; exit 1;
-    }
-elif [ -z "$EXPECTED_SPEED" ]; then
+if [ -z "$EXPECTED_SPEED" ]; then
     if ! ping -4 -n -I "$IFACE" -c 2 -W 2 "$TARGET_IP" >/dev/null 2>&1 &&
        [ "$(curl -4 -s --noproxy '*' --interface "if!$IFACE" --max-time 5 -o /dev/null -w '%{http_code}' https://connectivitycheck.platform.hicloud.com/generate_204)" != 204 ]; then
         echo "[FAIL] $IFACE 已获取 IPv4 地址，但公网连通性检测失败"

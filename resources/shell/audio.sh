@@ -36,7 +36,20 @@ case "$BOARD_ID" in
         echo "三个设备同时播放完成！"
         exit 0
         ;;
-    "armsom-sige7" | "armsom-sige5" | "armsom-sige7s")
+    "armsom-sige7s")
+        # 先耳机、再DP和HDMI，每个声卡播放8秒。
+        RESULT=0
+        for CARD in rockchipes8316c rockchipdp0 rockchiphdmi0; do
+            echo "[INFO] 正在播放 $CARD，请人工检查声音"
+            if ! aplay -D "plughw:CARD=$CARD,DEV=0" -d 8 /opt/armsomtest/audio.wav; then
+                echo "[FAIL] $CARD 播放失败"
+                RESULT=1
+            fi
+        done
+        echo "音频播放完成，请人工确认耳机、DP、HDMI的声音！"
+        exit "$RESULT"
+        ;;
+    "armsom-sige7" | "armsom-sige5")
         echo "检测到 Sige 系列板卡，执行适配逻辑..."
         aplay -D hw:2,0 /opt/armsomtest/audio.wav
         exit 0
