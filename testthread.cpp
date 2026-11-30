@@ -22,13 +22,14 @@ void TestThread::run()
     }
 
     if (m_command.isEmpty()) {
-        emit testFinished(m_itemNum, false, QString());
+        emit testFinished(m_itemNum, false, tr("未配置测试命令。"));
         return;
     }
 
     qDebug() << "[Auto Thread Start] Row:" << m_itemNum << "Cmd:" << m_command;
 
     QProcess process;
+    process.setProcessChannelMode(QProcess::MergedChannels);
     process.start("bash", QStringList() << "-c" << m_command);
     const bool finished = process.waitForFinished(-1);
 
@@ -41,6 +42,16 @@ void TestThread::run()
              << "ExitCode:" << exitCode 
              << "Result:" << (isSuccess ? "PASS" : "FAIL");
 
-    emit testFinished(m_itemNum, isSuccess,
-                      isSuccess ? QString() : QString::fromLocal8Bit(process.readAllStandardError()).trimmed());
+    QString output;
+    if (!isSuccess) {
+        output = QString::fromLocal8Bit(process.readAllStandardOutput()).trimmed();
+        if (!output.isEmpty()) output += QLatin1Char('\n');
+        if (!finished)
+            output += tr("测试命令未能完成：%1").arg(process.errorString());
+        else if (exitStatus == QProcess::CrashExit)
+            output += tr("测试进程异常终止。");
+        else
+            output += tr("退出码：%1").arg(exitCode);
+    }
+    emit testFinished(m_itemNum, isSuccess, output);
 }

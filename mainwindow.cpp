@@ -2,6 +2,7 @@
 #include "ui_mainwindow.h"
 #include "testthread.h"
 #include "agingwidget.h"
+#include "failurepage.h"
 #include <QTabBar>
 #include <QHBoxLayout>
 #include <QCloseEvent>
@@ -255,26 +256,42 @@ void MainWindow::initUI()
     // 4. 填充表格内容
     initTestTable(this->condition);
 
-    // Sige6 keeps the original functional-test UI without DDR aging.
-    if (this->condition == 4) return;
-
-    // Add only a page selector; keep the original widgets and their geometry.
     auto *tabs = new QTabBar(ui->centralwidget);
     tabs->setObjectName("testTabs");
     tabs->setGeometry(650, 30, 450, 30);
     tabs->setExpanding(false);
-    tabs->addTab(QStringLiteral("功能测试"));
-    tabs->addTab(QStringLiteral("老化测试"));
-    aging = new AgingWidget(ui->centralwidget);
-    aging->setGeometry(650, 67, 450, 644);
-    aging->hide();
-    connect(tabs, &QTabBar::currentChanged, this, [this](int index) {
-        ui->tableWidget->setVisible(index == 0);
-        ui->TestButton->setVisible(index == 0);
-        aging->setVisible(index == 1);
+    const int functionTab = tabs->addTab(tr("功能测试"));
+    int agingTab = -1;
+    const QRect pageArea(650, 67, 450, 644);
+    if (condition != 4) {
+        agingTab = tabs->addTab(tr("老化测试"));
+        aging = new AgingWidget(ui->centralwidget);
+        aging->setGeometry(pageArea);
+        aging->hide();
+        connect(aging, &AgingWidget::runningChanged, this, [this](bool running) {
+            ui->TestButton->setEnabled(!running && m_runningThreadsCount == 0);
+        });
+    }
+
+    const int failureTab = tabs->addTab(tr("报错详情"));
+    failurePage = new FailurePage(ui->centralwidget);
+    failurePage->setGeometry(pageArea);
+    failurePage->hide();
+
+    auto *detailsButton = new QPushButton(tr("查看报错"), ui->centralwidget);
+    detailsButton->setObjectName("failureDetailsButton");
+    const QRect runButton = ui->TestButton->geometry();
+    detailsButton->setGeometry(runButton.translated(runButton.width() + 16, 0));
+    connect(detailsButton, &QPushButton::clicked, tabs, [tabs, failureTab]() {
+        tabs->setCurrentIndex(failureTab);
     });
-    connect(aging, &AgingWidget::runningChanged, this, [this](bool running) {
-        ui->TestButton->setEnabled(!running && m_runningThreadsCount == 0);
+    connect(tabs, &QTabBar::currentChanged, this,
+            [this, detailsButton, functionTab, agingTab, failureTab](int index) {
+        ui->tableWidget->setVisible(index == functionTab);
+        ui->TestButton->setVisible(index == functionTab);
+        detailsButton->setVisible(index == functionTab);
+        if (aging) aging->setVisible(index == agingTab);
+        failurePage->setVisible(index == failureTab);
     });
 }
 
@@ -418,6 +435,7 @@ void MainWindow::on_TestButton_clicked()
         }
     }
 
+    failurePage->startRun(m_runningThreadsCount > 0);
     if (m_runningThreadsCount == 0) {
         ui->TestButton->setEnabled(true);
         if (aging) aging->setEnabled(true);
@@ -450,6 +468,7 @@ void MainWindow::on_TestButton_clicked()
         connect(thread, &TestThread::finished, this, [this, thread]() {
             m_runningThreadsCount--;
             if (m_runningThreadsCount <= 0) {
+                failurePage->finishRun();
                 ui->TestButton->setEnabled(true);
                 if (aging) aging->setEnabled(true);
             }
@@ -461,9 +480,12 @@ void MainWindow::on_TestButton_clicked()
 }
 
 // 接收后台线程测试结果，刷新整行颜色和文本
-void MainWindow::onTestThreadFinished(int row, bool isSuccess)
+void MainWindow::onTestThreadFinished(int row, bool isSuccess, const QString &output)
 {
+    if (row < 0 || row >= ui->tableWidget->rowCount()) return;
     setRowTestResult(row, isSuccess);
+    if (!isSuccess)
+        failurePage->addFailure(ui->tableWidget->item(row, 1)->text(), output);
 }
 
 // 单项手动拉起脚本槽函数示例（用于支持调起测试但不在主列表上自动刷颜色的任务）

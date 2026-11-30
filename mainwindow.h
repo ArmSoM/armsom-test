@@ -7,6 +7,7 @@
 #include <QHeaderView>
 
 class AgingWidget;
+class FailurePage;
 class QCloseEvent;
 
 QT_BEGIN_NAMESPACE
@@ -45,7 +46,7 @@ private slots:
     void on_TestButton_clicked();
     
     // 对应接收 TestThread 信号的槽函数
-    void onTestThreadFinished(int row, bool isSuccess);
+    void onTestThreadFinished(int row, bool isSuccess, const QString &output);
 
     // 手动测试触发槽
     void on_typec_Button_clicked();
@@ -65,6 +66,7 @@ private:
     void initTestTable(int condition);
     void setRowTestResult(int row, bool isSuccess);
 
+    FailurePage *failurePage = nullptr;
     AgingWidget *aging = nullptr;
     Ui::MainWindow *ui;
     const int condition;

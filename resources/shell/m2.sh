@@ -22,8 +22,15 @@ case "$BOARD_ID" in
             for NET in "$PCI"/net/*; do
                 IFACE=${NET##*/}
                 [ -d "/sys/class/net/$IFACE/phy80211" ] || continue
-                nmcli radio wifi on || exit 1
-                SCAN=$(timeout 25 nmcli -g BSSID device wifi list ifname "$IFACE" --rescan yes) || exit 1
+                nmcli radio wifi on || { echo "[FAIL] 无法开启 Wi-Fi 无线电，无法测试 AX200 ($IFACE)" >&2; exit 1; }
+                SCAN=$(timeout 25 nmcli -g BSSID device wifi list ifname "$IFACE" --rescan yes) || {
+                    if [ "$?" -eq 124 ]; then
+                        echo "[FAIL] AX200 ($IFACE) 扫描 AP 超时（25 秒）" >&2
+                    else
+                        echo "[FAIL] AX200 ($IFACE) 扫描 AP 命令失败" >&2
+                    fi
+                    exit 1
+                }
                 [ -n "$SCAN" ] || { echo "[FAIL] AX200 未扫描到 AP"; exit 1; }
                 echo "[PASS] AX200 ${PCI##*/}，$IFACE 无线扫描正常"; exit 0
             done

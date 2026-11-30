@@ -1,117 +1,96 @@
 #!/bin/bash
 
-# 1. 获取 dmesg 日志（存入变量避免多次调用）
-LOG=$(dmesg)
-
-# 2. 从设备树获取当前板型 BOARD_ID
 BOARD_ID=$(cat /proc/device-tree/compatible 2>/dev/null | tr '\0' '\n' | head -1 | cut -d ',' -f2 | cut -d '-' -f2-)
+echo "[INFO] 当前识别出的板卡类型: ${BOARD_ID}"
 
-
-echo "[Info] 当前识别出的板卡类型: ${BOARD_ID}"
-
-# 3. 检查传感器的具体函数
-check_ov13850() {
-    local count=$(echo "$LOG" | grep "13850" | grep -c "Detected OV00d850 sensor, REVISION 0xb2")
-    [ "$count" -ge 1 ]
+read_probe_log() {
+    if ! LOG=$(dmesg); then
+        echo "[FAIL] 无法读取内核日志（dmesg），无法判断摄像头识别状态"
+        exit 1
+    fi
 }
 
-check_imx219() {
-    local count=$(echo "$LOG" | grep -i "imx219" | grep -c -E "Detected|probe success|found")
-    [ "$count" -ge 1 ]
+check_bound_sensor() {
+    local label="$1 $2（I²C $4）"
+    local device="/sys/bus/i2c/devices/$4"
+    local driver
+    if [ ! -d "$device" ]; then
+        echo "[FAIL] $label 未找到对应的 I²C 设备"
+    elif ! driver=$(readlink "$device/driver") || [ "${driver##*/}" != "$3" ]; then
+        echo "[FAIL] $label 未绑定 $3 驱动"
+    elif ! grep -qsE "(^|_)$3 $4$" /sys/class/video4linux/v4l-subdev*/name; then
+        echo "[FAIL] $label 已绑定驱动，未找到 V4L2 传感器子设备"
+    else
+        echo "[PASS] $label 已注册"
+        return 0
+    fi
+    return 1
 }
 
-# 4. 根据不同的板子类型执行不同的检测逻辑
+check_cm7s_sensor() {
+    local label="$1 $2（I²C $3）"
+    if ! printf '%s\n' "$LOG" | grep -Fq "$4"; then
+        echo "[FAIL] 未检测到 $label 摄像头，内核日志中无传感器识别成功记录"
+    elif ! printf '%s\n' "$LOG" | grep -Fq "$5"; then
+        echo "[FAIL] $label 已识别，内核日志中无对应的 D-PHY 匹配记录"
+    else
+        echo "[PASS] $label 传感器识别及 D-PHY 匹配成功"
+        return 0
+    fi
+    return 1
+}
+
 case "$BOARD_ID" in
     "armsom-aim7-io")
-        # Check current bindings and V4L2 sensor nodes, not stale boot messages.
-        for CAMERA in imx219:2-0010 imx219:4-0010 ov13850:3-0010 ov13850:6-0010; do
-            SENSOR=${CAMERA%%:*}; BUS=${CAMERA#*:}
-            DRIVER=$(basename "$(readlink -f "/sys/bus/i2c/devices/$BUS/driver")")
-            if [ "$DRIVER" != "$SENSOR" ] ||
-               ! grep -Eq "(^|_)$SENSOR $BUS$" /sys/class/video4linux/v4l-subdev*/name; then
-                echo "[FAIL] $SENSOR $BUS 未正常注册"; exit 1
-            fi
-            echo "[PASS] $SENSOR $BUS 驱动和 sensor 节点正常"
-        done
-        echo "[PASS] IMX219 x2、OV13850 x2 检测通过"; exit 0
+        result=0
+        check_bound_sensor CS0 IMX219 imx219 2-0010 || result=1
+        check_bound_sensor CS1 IMX219 imx219 4-0010 || result=1
+        check_bound_sensor CS2 OV13850 ov13850 3-0010 || result=1
+        check_bound_sensor CS3 OV13850 ov13850 6-0010 || result=1
+        exit "$result"
         ;;
 
-    "armsom-cm5-io")
-        echo "正在对 cm5-io 进行摄像头检测..."
-        # 例如：cm5-io 支持 imx219 或 ov13850 (可根据实际需求调整顺序或逻辑)
-        if check_imx219; then
-            echo "[PASS] 检测到 IMX219 摄像头！"
+    "armsom-cm5-io" | "armsom-sige7" | "armsom-sige5")
+        # These boards pass if either supported sensor is detected.
+        read_probe_log
+        if printf '%s\n' "$LOG" | grep -i 'imx219' | grep -Eiq 'Detected IMX000219 sensor|: (imx219 )?probe success|: (imx219 )?sensor found|: found (an? )?imx219'; then
+            echo "[PASS] 检测到 IMX219 摄像头"
             exit 0
-        elif check_ov13850; then
-            echo "[PASS] 检测到 OV13850 摄像头！"
-            exit 0
-        else
-            echo "[FAIL] cm5-io 未检测到任何已知摄像头！"
-            exit 1
         fi
+        if printf '%s\n' "$LOG" | grep '13850' | grep -Fq 'Detected OV00d850 sensor, REVISION 0xb2'; then
+            echo "[PASS] 检测到 OV13850 摄像头"
+            exit 0
+        fi
+        echo "[FAIL] 未检测到 IMX219 摄像头，内核日志中无识别成功记录"
+        if printf '%s\n' "$LOG" | grep '13850' | grep -Fq 'Detected OV00d850 sensor'; then
+            echo "[FAIL] OV13850 已识别，内核日志中无产测要求的 REVISION 0xb2 记录"
+        else
+            echo "[FAIL] 未检测到 OV13850 摄像头，内核日志中无识别成功记录"
+        fi
+        exit 1
         ;;
 
-    "armsom-sige7" | "armsom-sige5")
-        echo "检测到 Sige 系列板卡 ($BOARD_ID)，执行适配检测逻辑..."
-        if check_ov13850; then
-            echo "[PASS] 检测到 OV13850 摄像头！"
-            exit 0
-        elif check_imx219; then
-            echo "[PASS] 检测到 IMX219 摄像头！"
-            exit 0
-        else
-            echo "[FAIL] Sige 板卡未检测到已知摄像头！"
-            exit 1
-        fi
-        ;;
-    
     "armsom-sige7s")
-        echo "检测到 Sige7s 板卡，检查 IMX219 摄像头..."
-        if dmesg | grep -q "Detected IMX000219 sensor"; then
-            echo "[PASS] 检测到 IMX219 摄像头！"
+        read_probe_log
+        if printf '%s\n' "$LOG" | grep -Fq "Detected IMX000219 sensor"; then
+            echo "[PASS] 检测到 IMX219 摄像头"
             exit 0
-        else
-            echo "[FAIL] 未检测到 IMX219 摄像头！"
-            exit 1
         fi
+        echo "[FAIL] 未检测到 IMX219 摄像头，内核日志中无识别成功记录"
+        exit 1
         ;;
-    
+
     "armsom-cm7s-io")
-        echo "正在对 CM7S IO 进行双摄像头检测..."
-
-        CAMERA_LOG=$(dmesg 2>/dev/null)
-
-        # 检测 IMX219：传感器识别成功 + D-PHY 匹配成功
-        if echo "$CAMERA_LOG" | grep -Fq 'imx219 4-0010: Detected IMX000219 sensor' &&
-        echo "$CAMERA_LOG" | grep -Fq 'rockchip-csi2-dphy csi2-dcphy0: dphy0 matches m01_b_imx219 4-0010:bus type 5'; then
-            echo "[PASS] IMX219 摄像头识别成功！"
-            IMX219_OK=1
-        else
-            echo "[FAIL] IMX219 摄像头识别失败！"
-            IMX219_OK=0
-        fi
-
-        # 检测 OV13850：传感器识别成功 + D-PHY 匹配成功
-        if echo "$CAMERA_LOG" | grep -Fq 'ov13850 1-0010: Detected OV00d850 sensor' &&
-        echo "$CAMERA_LOG" | grep -Fq 'rockchip-csi2-dphy csi2-dphy0: dphy0 matches m00_b_ov13850 1-0010:bus type 5'; then
-            echo "[PASS] OV13850 摄像头识别成功！"
-            OV13850_OK=1
-        else
-            echo "[FAIL] OV13850 摄像头识别失败！"
-            OV13850_OK=0
-        fi
-
-        # 必须两款摄像头都识别成功
-        if [ "$IMX219_OK" -eq 1 ] && [ "$OV13850_OK" -eq 1 ]; then
-            echo "[PASS] CM7S IO 双摄像头检测通过！"
-            exit 0
-        else
-            echo "[FAIL] CM7S IO 双摄像头检测失败，要求 IMX219 和 OV13850 均识别成功！"
-            exit 1
-        fi
+        read_probe_log
+        result=0
+        check_cm7s_sensor CS0 IMX219 4-0010 'imx219 4-0010: Detected IMX000219 sensor' \
+            'rockchip-csi2-dphy csi2-dcphy0: dphy0 matches m01_b_imx219 4-0010:bus type 5' || result=1
+        check_cm7s_sensor CS1 OV13850 1-0010 'ov13850 1-0010: Detected OV00d850 sensor' \
+            'rockchip-csi2-dphy csi2-dphy0: dphy0 matches m00_b_ov13850 1-0010:bus type 5' || result=1
+        exit "$result"
         ;;
 
-    "sige6")
+    "sige6" | "armsom-sige6")
         echo "检测到全志 Sige6 板卡，使用专用测试程序检测摄像头..."
 
         if ! command -v csi_test_mplane >/dev/null; then
@@ -120,9 +99,8 @@ case "$BOARD_ID" in
         fi
 
         # 获取传感器列表
-        MEDIA_OUTPUT=$(media-ctl -d /dev/media0 -p 2>/dev/null)
-        if [ -z "$MEDIA_OUTPUT" ]; then
-            echo "[FAIL] media-ctl 无法获取拓扑信息"
+        if ! MEDIA_OUTPUT=$(media-ctl -d /dev/media0 -p) || [ -z "$MEDIA_OUTPUT" ]; then
+            echo "[FAIL] media-ctl 无法读取 /dev/media0 的拓扑信息"
             exit 1
         fi
 
@@ -131,7 +109,8 @@ case "$BOARD_ID" in
 
         # 如果两个传感器都未检测到，直接失败
         if [ "$HAS_IMX219" = "no" ] && [ "$HAS_OV13850" = "no" ]; then
-            echo "[FAIL] 未检测到任何传感器！"
+            echo "[FAIL] 未检测到 IMX219 摄像头，/dev/media0 拓扑中无对应传感器"
+            echo "[FAIL] 未检测到 OV13850 摄像头，/dev/media0 拓扑中无对应传感器"
             exit 1
         fi
 
@@ -172,7 +151,7 @@ case "$BOARD_ID" in
                 echo "[PASS] IMX219 抓图成功"
                 SUCCESS_COUNT=$((SUCCESS_COUNT + 1))
             else
-                echo "[FAIL] IMX219 抓图失败"
+                echo "[FAIL] IMX219（/dev/video0，1920×1080）连续两次抓图均未生成帧文件"
             fi
         else
             echo "[WARN] 未检测到 IMX219 传感器，跳过"
@@ -185,7 +164,7 @@ case "$BOARD_ID" in
                 echo "[PASS] OV13850 抓图成功"
                 SUCCESS_COUNT=$((SUCCESS_COUNT + 1))
             else
-                echo "[FAIL] OV13850 抓图失败"
+                echo "[FAIL] OV13850（/dev/video8，2112×1568）连续两次抓图均未生成帧文件"
             fi
         else
             echo "[WARN] 未检测到 OV13850 传感器，跳过"
@@ -201,13 +180,12 @@ case "$BOARD_ID" in
             echo "[PASS] 所有已检测到的摄像头均抓图成功！"
             exit 0
         else
-            echo "[FAIL] 部分摄像头抓图失败（成功 ${SUCCESS_COUNT}/${EXPECTED_COUNT}）"
             exit 1
         fi
         ;;
 
     *)
-        echo "未知/未适配的板卡类型: ${BOARD_ID}，跳过或判定失败！"
+        echo "[FAIL] 未适配的板卡类型（${BOARD_ID:-无法读取设备树板型}），无法执行摄像头测试"
         exit 1
         ;;
 esac
