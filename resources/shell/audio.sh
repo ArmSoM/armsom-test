@@ -6,15 +6,22 @@ BOARD_ID=$(cat /proc/device-tree/compatible | tr '\0' '\n' | head -1 | cut -d ',
 case "$BOARD_ID" in
     "armsom-sige1")
         TEST_WAV="/opt/armsomtest/audio.wav"
-        amixer -c rk3528acodec sset 'DAC LEFT LINEOUT' 70% || exit 1
-        amixer -c rk3528acodec sset 'DAC RIGHT LINEOUT' 70% || exit 1
-        # 先耳机、后HDMI，每个声卡播放8秒。
-        for CARD in rk3528acodec rockchiphdmi; do
-            echo "[INFO] 正在播放 $CARD，请人工检查声音"
-            aplay -D "plughw:CARD=$CARD,DEV=0" -d 8 "$TEST_WAV" || exit 1
-        done
-        echo "音频播放完成，请人工确认两个输出均有声音！"
-        exit 0
+        echo "[INFO] 耳机和 HDMI 同时播放测试音，请分别确认声音"
+        aplay -D plughw:CARD=rockchiphdmi,DEV=0 "$TEST_WAV" &
+        HDMI_PID=$!
+
+        RESULT=0
+        if ! { amixer -c rk3528acodec sset 'DAC LEFT LINEOUT' 70% &&
+               amixer -c rk3528acodec sset 'DAC RIGHT LINEOUT' 70% &&
+               aplay -D plughw:CARD=rk3528acodec,DEV=0 "$TEST_WAV"; }; then
+            echo "[FAIL] 耳机音量设置或播放失败" >&2
+            RESULT=1
+        fi
+        if ! wait "$HDMI_PID"; then
+            echo "[FAIL] HDMI 播放失败" >&2
+            RESULT=1
+        fi
+        exit "$RESULT"
         ;;
     "armsom-aim7-io")
         echo "[INFO] HDMI 播放 8 秒，请人工确认声音"

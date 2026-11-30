@@ -159,7 +159,7 @@ QList<TestItem> getTestListByBoard(int condition)
                 {"BT测试", AUTO_TEST, "sudo sh /opt/armsomtest/shell/bt.sh", nullptr, nullptr},
                 {"RTC测试", AUTO_TEST, "sudo sh /opt/armsomtest/shell/rtc.sh", nullptr, nullptr},
                 {"TFCARD测试", AUTO_TEST, "sudo sh /opt/armsomtest/shell/tfcard.sh", nullptr, nullptr},
-                {"音频测试", AUTO_TEST, "sudo sh /opt/armsomtest/shell/audio.sh", nullptr, nullptr},
+                {"音频测试", LISTENING_TEST, "sudo -n sh /opt/armsomtest/shell/audio.sh", nullptr, nullptr},
                 {"40PIN测试", MANUAL_TEST, "", SLOT(on_gpiopass_clicked()), nullptr}
             };
             break;
@@ -293,8 +293,9 @@ void MainWindow::initTestTable(int condition)
 
         // 第 1 列：测试项目名称
         QTableWidgetItem *itemName = new QTableWidgetItem(item.name);
-        // 将脚本路径存入 UserRole 绑定的 UserData 中，防止重跑
-        itemName->setData(Qt::UserRole, item.scriptPath);
+        // UserRole stores the command run by the one-click test.
+        const bool listening = item.type == LISTENING_TEST;
+        itemName->setData(Qt::UserRole, listening ? QString() : item.scriptPath);
         itemName->setData(Qt::UserRole + 1, static_cast<int>(item.type));
         ui->tableWidget->setItem(i, 1, itemName);
 
@@ -302,8 +303,7 @@ void MainWindow::initTestTable(int condition)
         if (item.type == AUTO_TEST) {
             ui->tableWidget->setItem(i, 2, new QTableWidgetItem("自动测试"));
             ui->tableWidget->setItem(i, 3, new QTableWidgetItem("等待测试"));
-        } 
-       else if (item.type == MANUAL_TEST) {
+        } else if (item.type == MANUAL_TEST || listening) {
             QPushButton *passBtn = new QPushButton("通过", this);
             // 1. 将当前的行号保存到按钮的 dynamic property 中
             passBtn->setProperty("row", i);
@@ -314,8 +314,12 @@ void MainWindow::initTestTable(int condition)
                 this->setRowTestResult(row, true); // 触发更新 UI 状态
             });
 
-            if ((condition == 1 || condition == 2 || condition == 4 || condition == 5 || condition == 6 || condition == 7 || condition == Sige1Board)
-                    && item.name == QStringLiteral("40PIN测试")) {
+            const bool gpio = (condition == 1 || condition == 2 || condition == 4 || condition == 5
+                               || condition == 6 || condition == 7 || condition == Sige1Board)
+                              && item.name == QStringLiteral("40PIN测试");
+            if (gpio || listening) {
+                const QString command = listening ? item.scriptPath
+                    : QStringLiteral("sudo -n bash /opt/armsomtest/shell/gpio40.sh --run-gpio");
                 auto *controls = new QWidget(ui->tableWidget);
                 auto *layout = new QHBoxLayout(controls);
                 layout->setContentsMargins(0, 0, 0, 0);
@@ -323,30 +327,32 @@ void MainWindow::initTestTable(int condition)
                 auto *startBtn = new QPushButton(QStringLiteral("开始"), controls);
                 layout->addWidget(startBtn);
                 layout->addWidget(passBtn);
-                connect(startBtn, &QPushButton::clicked, this, [this, startBtn, passBtn]() {
+                connect(startBtn, &QPushButton::clicked, this, [this, startBtn, passBtn, command, listening]() {
                     if (m_runningThreadsCount || (aging && aging->isRunning())) return;
                     const int row = passBtn->property("row").toInt();
-                    // Every run requires fresh visual confirmation, including after a pass.
+                    // Each run requires a fresh operator confirmation.
                     for (int col = 0; col < 4; ++col) {
                         if (auto *cell = ui->tableWidget->item(row, col))
                             cell->setBackground(QBrush());
                     }
-                    ui->tableWidget->item(row, 3)->setText(QStringLiteral("测试中"));
+                    auto *status = ui->tableWidget->item(row, 3);
+                    status->setText(listening ? tr("播放中") : tr("测试中"));
+                    status->setToolTip(QString());
                     ++m_runningThreadsCount;
                     ui->TestButton->setEnabled(false);
                     if (aging) aging->setEnabled(false);
                     startBtn->setEnabled(false);
                     passBtn->setEnabled(false);
-                    auto *thread = new TestThread(-1,
-                        "sudo -n bash /opt/armsomtest/shell/gpio40.sh --run-gpio", this);
+                    auto *thread = new TestThread(-1, command, this);
                     connect(thread, &TestThread::testFinished, this,
-                        [this, passBtn](int, bool success) {
-                            // A successful GPIO command still needs visual confirmation.
-                            const int row = passBtn->property("row").toInt();
-                            if (success)
-                                ui->tableWidget->item(row, 3)->setText(QStringLiteral("等待人工确认"));
-                            else
+                        [this, row, listening](int, bool success, const QString &errorOutput) {
+                            if (success || listening) {
+                                auto *status = ui->tableWidget->item(row, 3);
+                                status->setText(success ? tr("等待人工确认") : tr("播放异常，待确认"));
+                                status->setToolTip(errorOutput);
+                            } else {
                                 setRowTestResult(row, false);
+                            }
                         });
                     connect(thread, &TestThread::finished, this, [this, thread, startBtn, passBtn]() {
                         --m_runningThreadsCount;

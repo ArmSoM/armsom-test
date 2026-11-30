@@ -22,7 +22,7 @@ void TestThread::run()
     }
 
     if (m_command.isEmpty()) {
-        emit testFinished(m_itemNum, false);
+        emit testFinished(m_itemNum, false, QString());
         return;
     }
 
@@ -41,5 +41,6 @@ void TestThread::run()
              << "ExitCode:" << exitCode 
              << "Result:" << (isSuccess ? "PASS" : "FAIL");
 
-    emit testFinished(m_itemNum, isSuccess);
+    emit testFinished(m_itemNum, isSuccess,
+                      isSuccess ? QString() : QString::fromLocal8Bit(process.readAllStandardError()).trimmed());
 }

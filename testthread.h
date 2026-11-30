@@ -18,7 +18,7 @@ protected:
     void run() override;
 
 signals:
-    void testFinished(int itemNum, bool isSuccess);
+    void testFinished(int itemNum, bool isSuccess, const QString &errorOutput);
 
 private:
     int m_itemNum;
