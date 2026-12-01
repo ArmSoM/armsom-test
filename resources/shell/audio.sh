@@ -56,7 +56,25 @@ case "$BOARD_ID" in
         echo "音频播放完成，请人工确认耳机、DP、HDMI的声音！"
         exit "$RESULT"
         ;;
-    "armsom-sige7" | "armsom-sige5")
+    "armsom-sige5")
+        # Select one playback PCM per ALSA card. Capture-only cards cannot play.
+        cards=$(LC_ALL=C aplay -l) || { echo "[FAIL] ALSA 播放设备枚举失败"; exit 1; }
+        pcms=$(printf '%s\n' "$cards" | awk -F'[:, ]+' '/^card [0-9]+:/ {
+            for (i=4; i<NF; i++) if ($i=="device" && !seen[$2]++) {print $2 "," $(i+1); break}
+        }')
+        [ -n "$pcms" ] || { echo "[FAIL] 未发现可播放的 ALSA 声卡"; exit 1; }
+        result=0
+        for pcm in $pcms; do
+            card=$(cat "/proc/asound/card${pcm%,*}/id")
+            echo "[INFO] 播放 $card (plughw:$pcm)，请试听"
+            if ! timeout -k 2 12 aplay -D "plughw:$pcm" -d 5 /opt/armsomtest/audio.wav; then
+                echo "[FAIL] $card (plughw:$pcm) 播放失败，请检查输出连接、占用和 ALSA 报错"
+                result=1
+            fi
+        done
+        exit "$result"
+        ;;
+    "armsom-sige7")
         echo "检测到 Sige 系列板卡，执行适配逻辑..."
         aplay -D hw:2,0 /opt/armsomtest/audio.wav
         exit 0

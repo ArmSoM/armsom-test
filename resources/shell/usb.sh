@@ -6,7 +6,7 @@ BOARD_ID=$(cat /proc/device-tree/compatible 2>/dev/null | tr '\0' '\n' | head -1
 
 # 2. 根据不同板卡设置需求
 case "$BOARD_ID" in
-    "armsom-sige1")
+    "armsom-sige1"|"armsom-sige5")
         REQ_USB2_3_COUNT=1 # 一个USB2.0 U盘
         REQ_USB3_COUNT=0
         REQ_USB1_COUNT=1   # 一个USB1.x鼠标（1.5/12Mbps）
@@ -49,7 +49,7 @@ case "$BOARD_ID" in
         ;;
 esac
 
-if [ "$BOARD_ID" = "armsom-sige1" ] || [ "$BOARD_ID" = "armsom-aim7-io" ] || [ "$BOARD_ID" = "armsom-cm5-io" ] || [ "$BOARD_ID" = "armsom-sige7s" ] || [ "$BOARD_ID" = "sige6" ] || [ "$BOARD_ID" = "armsom-cm7s-io" ]; then
+if [ "$BOARD_ID" = "armsom-sige5" ] || [ "$BOARD_ID" = "armsom-sige1" ] || [ "$BOARD_ID" = "armsom-aim7-io" ] || [ "$BOARD_ID" = "armsom-cm5-io" ] || [ "$BOARD_ID" = "armsom-sige7s" ] || [ "$BOARD_ID" = "sige6" ] || [ "$BOARD_ID" = "armsom-cm7s-io" ]; then
     echo "[INFO] 当前板卡: $BOARD_ID | 目标需求 -> (USB3.0+USB2.0): ${REQ_USB2_3_COUNT}个, USB1.x(键鼠): ${REQ_USB1_COUNT}个"
 else
     echo "[INFO] 当前板卡: $BOARD_ID | 目标需求 -> USB3.0: ${REQ_USB3_COUNT}个, USB1.x(键鼠): ${REQ_USB1_COUNT}个"
@@ -101,6 +101,24 @@ for dev_dir in /sys/bus/usb/devices/*; do
         ACTUAL_USB2_COUNT=$((ACTUAL_USB2_COUNT + 1))
         echo "[FIND USB2.0]     路径: $DEV_PATH | 速率: ${SPEED}M | 名称: $DEV_NAME"
     elif [ "$SPEED" = "1.5" ] || [ "$SPEED" = "12" ]; then
+        if [ "$BOARD_ID" = armsom-sige5 ]; then
+            # A low/full-speed hub, audio adapter or arbitrary HID is not a keyboard/mouse.
+            keyboard_mouse=0
+            for intf in "$dev_dir":*; do
+                [ "$(cat "$intf/bInterfaceClass" 2>/dev/null)" = 03 ] || continue
+                case "$(cat "$intf/bInterfaceProtocol" 2>/dev/null)" in
+                    01|02) keyboard_mouse=1; break ;;
+                esac
+                for event in "$intf"/*/input/input*/event*; do
+                    [ -e "$event" ] || continue
+                    if udevadm info -q property -p "$(readlink -f "$event")" |
+                            grep -Eq '^ID_INPUT_(KEYBOARD|MOUSE)=1$'; then
+                        keyboard_mouse=1; break
+                    fi
+                done
+            done
+            [ "$keyboard_mouse" -eq 1 ] || continue
+        fi
         ACTUAL_USB1_COUNT=$((ACTUAL_USB1_COUNT + 1))
         echo "[FIND USB1.x]     路径: $DEV_PATH | 速率: ${SPEED}M | 名称: $DEV_NAME"
     fi
@@ -113,7 +131,7 @@ echo "[INFO] 统计结果 -> USB3.0/3.1: ${ACTUAL_USB3_COUNT}个, USB2.0: ${ACTU
 
 PASS=true
 
-if [ "$BOARD_ID" = "armsom-sige1" ] || [ "$BOARD_ID" = "armsom-aim7-io" ] || [ "$BOARD_ID" = "armsom-cm5-io" ] || [ "$BOARD_ID" = "armsom-sige7s" ] || [ "$BOARD_ID" = "sige6" ] || [ "$BOARD_ID" = "armsom-cm7s-io" ]; then
+if [ "$BOARD_ID" = "armsom-sige5" ] || [ "$BOARD_ID" = "armsom-sige1" ] || [ "$BOARD_ID" = "armsom-aim7-io" ] || [ "$BOARD_ID" = "armsom-cm5-io" ] || [ "$BOARD_ID" = "armsom-sige7s" ] || [ "$BOARD_ID" = "sige6" ] || [ "$BOARD_ID" = "armsom-cm7s-io" ]; then
     # 判断 USB2.0 + USB3.0 总数是否达标
     if [ "$ACTUAL_USB2_3_TOTAL" -lt "$REQ_USB2_3_COUNT" ]; then
         echo "[FAIL] USB 2.0 + 3.0 接口识别未达标 (需要至少 $REQ_USB2_3_COUNT 个，实际识别到 $ACTUAL_USB2_3_TOTAL 个)"

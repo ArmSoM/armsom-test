@@ -58,3 +58,12 @@ void FailurePage::finishRun()
     summary->setText(count ? tr("本轮一键测试有 %1 项未通过。").arg(count)
                            : tr("本轮一键测试全部通过。"));
 }
+
+void FailurePage::updateResult(const QString &testName, const QString &error)
+{
+    for (auto *item : failures->findItems(testName, Qt::MatchExactly))
+        delete item;
+    if (!error.isEmpty()) addFailure(testName, error);
+    summary->setText(tr("当前记录 %1 项未通过，人工判定状态见功能测试页。")
+                     .arg(failures->topLevelItemCount()));
+}

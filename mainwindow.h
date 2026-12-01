@@ -15,6 +15,7 @@ namespace Ui { class MainWindow; }
 QT_END_NAMESPACE
 
 constexpr int Sige1Board = 8;
+constexpr int Sige5Board = 9;
 int getBoardCondition();
 
 enum TestType {

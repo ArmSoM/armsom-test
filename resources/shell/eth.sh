@@ -9,6 +9,35 @@ echo "[INFO] 当前检测到的 BOARD_ID: [$BOARD_ID]"
 
 # 2. 根据 BOARD_ID 动态配置网口参数（请按实际板卡需求修改）
 case "$BOARD_ID" in
+    "armsom-sige5")
+        # DT aliases follow the two GMACs even when udev renames end0/end1.
+        case "${1:-both}" in
+            0|1) ports=$1 ;;
+            both) ports="0 1" ;;
+            *) echo "[FAIL] 无效的网口编号，请使用 0 或 1"; exit 1 ;;
+        esac
+        result=0
+        for port in $ports; do
+            alias=$(tr -d '\0' < "/proc/device-tree/aliases/ethernet$port") || exit 1
+            iface=""
+            for net in /sys/class/net/*; do
+                [ -e "$net/device/of_node" ] || continue
+                if [ "$net/device/of_node" -ef "/proc/device-tree$alias" ]; then
+                    iface=${net##*/}; break
+                fi
+            done
+            if [ -z "$iface" ]; then
+                echo "[FAIL] ethernet$port ($alias) 没有注册网卡，请检查 GMAC 驱动"
+                result=1
+            elif [ "$(cat "/sys/class/net/$iface/carrier" 2>/dev/null)" != 1 ]; then
+                echo "[FAIL] ethernet$port ($iface) 无链路，请检查网线、交换机和网卡 UP 状态"
+                result=1
+            else
+                echo "[PASS] ethernet$port ($iface) 链路已连接，协商 $(cat "/sys/class/net/$iface/speed") Mbps"
+            fi
+        done
+        exit "$result"
+        ;;
     "armsom-sige1")
         # GMAC1为千兆口，RTL8125为2.5G口；按驱动节点取实际网卡名。
         EXPECTED_SPEED=""

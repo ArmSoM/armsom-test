@@ -50,7 +50,17 @@ case "$BOARD_ID" in
         exit "$result"
         ;;
 
-    "armsom-cm5-io" | "armsom-sige7" | "armsom-sige5")
+    "armsom-sige5")
+        result=0
+        check_bound_sensor J25 OV13850 ov13850 4-0010 || result=1
+        check_bound_sensor J12 OV13850 ov13850 5-0010 || result=1
+        if [ "$result" -ne 0 ]; then
+            dmesg | grep -E 'ov13850 (4|5)-0010: (Detected|Unexpected sensor id)' | tail -6
+            echo "[FAIL] 需要两颗 OV13850，请按接口检查模组、排线和供电"
+        fi
+        exit "$result"
+        ;;
+    "armsom-cm5-io" | "armsom-sige7")
         # These boards pass if either supported sensor is detected.
         read_probe_log
         if printf '%s\n' "$LOG" | grep -i 'imx219' | grep -Eiq 'Detected IMX000219 sensor|: (imx219 )?probe success|: (imx219 )?sensor found|: found (an? )?imx219'; then

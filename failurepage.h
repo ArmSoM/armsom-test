@@ -13,6 +13,7 @@ public:
     void startRun(bool hasTests);
     void addFailure(const QString &testName, const QString &output);
     void finishRun();
+    void updateResult(const QString &testName, const QString &error);
 
 private:
     QLabel *summary;

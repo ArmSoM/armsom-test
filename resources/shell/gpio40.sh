@@ -29,6 +29,15 @@ BOARD_ID=$(tr '\0' '\n' < /proc/device-tree/compatible | head -1 | cut -d, -f2)
 case "$BOARD_ID" in rk[0-9]*-*) BOARD_ID=${BOARD_ID#*-} ;; esac
 
 case "$BOARD_ID" in
+    armsom-sige5)
+        # V1.3, J4 (p23); physical pin:Linux GPIO in fixture order.
+        # 7:100 12:22 16:79 18:78 19:149 21:150 23:151 24:148
+        # 27:104 33:95 35:20 36:23 37:96 38:24 40:21
+        # 3/5 = camera I2C4; 8/10 = debug UART; 22 = ADC.
+        # 28/29/31 are camera clock/power-down assembly alternatives.
+        # 11/13/15/26/32 are NC. Never drive power or ground.
+        GPIO40="100 22 79 78 149 150 151 148 104 95 20 23 96 24 21"
+        ;;
     armsom-sige1)
         # Sige1 V1.2 第7/14/26页，物理PIN:GPIO：
         # 7:1 11:0 12:133 19:138 21:139 23:140 24:142 26:145
@@ -124,10 +133,12 @@ gpio40_test() (
     for gpio in $GPIO40; do
         mapfile -t lines < <(grep -h -E "^pin $gpio " "${pinmux_files[@]}")
         if [ ${#lines[@]} -ne 1 ]; then
+            [[ $BOARD_ID != armsom-sige5 ]] || fail "GPIO$gpio 无法唯一确认 pinmux，请检查产测设备树"
             echo "[SKIP] GPIO$gpio 无法唯一确认pinctrl状态"; continue
         fi
         if [[ ${lines[0]} != *'(MUX UNCLAIMED)'* || ${lines[0]} != *'(GPIO UNCLAIMED)'* ]] ||
                 [ -d "/sys/class/gpio/gpio$gpio" ]; then
+            [[ $BOARD_ID != armsom-sige5 ]] || fail "GPIO$gpio 已被占用，本轮未覆盖全部治具引脚"
             echo "[SKIP] GPIO$gpio 已被占用，不改复用/方向"; continue
         fi
         echo "$gpio" > /sys/class/gpio/export || fail "GPIO$gpio导出失败"
