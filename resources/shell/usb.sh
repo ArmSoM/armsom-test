@@ -6,7 +6,7 @@ BOARD_ID=$(cat /proc/device-tree/compatible 2>/dev/null | tr '\0' '\n' | head -1
 
 # 2. 根据不同板卡设置需求
 case "$BOARD_ID" in
-    "armsom-sige1"|"armsom-sige5")
+    armsom-sige1|armsom-sige5|armsom-sige7)
         REQ_USB2_3_COUNT=1 # 一个USB2.0 U盘
         REQ_USB3_COUNT=0
         REQ_USB1_COUNT=1   # 一个USB1.x鼠标（1.5/12Mbps）
@@ -42,14 +42,14 @@ case "$BOARD_ID" in
         REQ_USB3_COUNT=0
         REQ_USB1_COUNT=2   # 要求 2 个 USB 1.x 键鼠设备 (1.5Mbps / 12Mbps)
         ;;
-    "w3" | "sige7" | *)
+    "w3" | *)
         REQ_USB2_3_COUNT=0
         REQ_USB3_COUNT=2
         REQ_USB1_COUNT=0
         ;;
 esac
 
-if [ "$BOARD_ID" = "armsom-sige5" ] || [ "$BOARD_ID" = "armsom-sige1" ] || [ "$BOARD_ID" = "armsom-aim7-io" ] || [ "$BOARD_ID" = "armsom-cm5-io" ] || [ "$BOARD_ID" = "armsom-sige7s" ] || [ "$BOARD_ID" = "sige6" ] || [ "$BOARD_ID" = "armsom-cm7s-io" ]; then
+if [ "$REQ_USB2_3_COUNT" -gt 0 ]; then
     echo "[INFO] 当前板卡: $BOARD_ID | 目标需求 -> (USB3.0+USB2.0): ${REQ_USB2_3_COUNT}个, USB1.x(键鼠): ${REQ_USB1_COUNT}个"
 else
     echo "[INFO] 当前板卡: $BOARD_ID | 目标需求 -> USB3.0: ${REQ_USB3_COUNT}个, USB1.x(键鼠): ${REQ_USB1_COUNT}个"
@@ -101,7 +101,7 @@ for dev_dir in /sys/bus/usb/devices/*; do
         ACTUAL_USB2_COUNT=$((ACTUAL_USB2_COUNT + 1))
         echo "[FIND USB2.0]     路径: $DEV_PATH | 速率: ${SPEED}M | 名称: $DEV_NAME"
     elif [ "$SPEED" = "1.5" ] || [ "$SPEED" = "12" ]; then
-        if [ "$BOARD_ID" = armsom-sige5 ]; then
+        if [ "$BOARD_ID" = armsom-sige5 ] || [ "$BOARD_ID" = armsom-sige7 ]; then
             # A low/full-speed hub, audio adapter or arbitrary HID is not a keyboard/mouse.
             keyboard_mouse=0
             for intf in "$dev_dir":*; do
@@ -131,7 +131,7 @@ echo "[INFO] 统计结果 -> USB3.0/3.1: ${ACTUAL_USB3_COUNT}个, USB2.0: ${ACTU
 
 PASS=true
 
-if [ "$BOARD_ID" = "armsom-sige5" ] || [ "$BOARD_ID" = "armsom-sige1" ] || [ "$BOARD_ID" = "armsom-aim7-io" ] || [ "$BOARD_ID" = "armsom-cm5-io" ] || [ "$BOARD_ID" = "armsom-sige7s" ] || [ "$BOARD_ID" = "sige6" ] || [ "$BOARD_ID" = "armsom-cm7s-io" ]; then
+if [ "$REQ_USB2_3_COUNT" -gt 0 ]; then
     # 判断 USB2.0 + USB3.0 总数是否达标
     if [ "$ACTUAL_USB2_3_TOTAL" -lt "$REQ_USB2_3_COUNT" ]; then
         echo "[FAIL] USB 2.0 + 3.0 接口识别未达标 (需要至少 $REQ_USB2_3_COUNT 个，实际识别到 $ACTUAL_USB2_3_TOTAL 个)"

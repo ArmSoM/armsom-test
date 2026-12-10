@@ -96,14 +96,18 @@ QList<TestItem> getTestListByBoard(int condition)
 
         case 2: // armsom-sige7
             items = {
-                {"USB测试",      AUTO_TEST,   "sudo sh /opt/armsomtest/shell/usb.sh",    nullptr, nullptr},
-                {"网口测试",     AUTO_TEST,   "sudo sh /opt/armsomtest/shell/eth.sh",    nullptr, nullptr},
-                {"WIFI测试",     AUTO_TEST,   "sudo sh /opt/armsomtest/shell/wifi.sh",   nullptr, nullptr},
-                {"BT测试",       AUTO_TEST,   "sudo sh /opt/armsomtest/shell/bt.sh",     nullptr, nullptr},
-                {"RTC测试",      AUTO_TEST,   "sudo sh /opt/armsomtest/shell/rtc.sh",    nullptr, nullptr},
-                {"TFCARD测试",   AUTO_TEST,   "sudo sh /opt/armsomtest/shell/tfcard.sh",  nullptr, nullptr},
-                {"音频测试",     AUTO_TEST, "", nullptr,  nullptr},
-                {"40PIN测试",    MANUAL_TEST, "", SLOT(on_gpiopass_clicked()),    nullptr}
+                {"USB测试", AUTO_TEST, "sudo -n sh /opt/armsomtest/shell/usb.sh", nullptr, nullptr},
+                {"网口0", AUTO_TEST, "sudo -n sh /opt/armsomtest/shell/eth.sh 0", nullptr, nullptr},
+                {"网口1", AUTO_TEST, "sudo -n sh /opt/armsomtest/shell/eth.sh 1", nullptr, nullptr},
+                {"Wi-Fi测试", AUTO_TEST, "sudo -n sh /opt/armsomtest/shell/wifi.sh", nullptr, nullptr},
+                {"BT测试", AUTO_TEST, "sudo -n sh /opt/armsomtest/shell/bt.sh", nullptr, nullptr},
+                {"RTC测试", AUTO_TEST, "sudo -n sh /opt/armsomtest/shell/rtc.sh", nullptr, nullptr},
+                {"TFCARD测试", AUTO_TEST, "sudo -n sh /opt/armsomtest/shell/tfcard.sh", nullptr, nullptr},
+                {"M.2接口测试", AUTO_TEST, "sudo -n sh /opt/armsomtest/shell/m2.sh", nullptr, nullptr},
+                {"Camera测试", AUTO_TEST, "sudo -n sh /opt/armsomtest/shell/camera.sh", nullptr, nullptr},
+                {"FAN测试", FAN_TEST, "sudo -n sh /opt/armsomtest/shell/fan.sh", nullptr, nullptr},
+                {"音频测试", AUDIO_TEST, "sudo -n sh /opt/armsomtest/shell/audio.sh", nullptr, nullptr},
+                {"40PIN测试", MANUAL_TEST, "", SLOT(on_gpiopass_clicked()), nullptr}
             };
             break;
         case 4: // armsom-sige6
@@ -362,6 +366,11 @@ void MainWindow::initUI()
     });
 }
 
+static bool usesManualDecisions(int condition)
+{
+    return condition == 2 || condition == Sige5Board;
+}
+
 static bool requiresOutputConfirmation(TestType type)
 {
     return type == FAN_TEST || type == AUDIO_TEST;
@@ -422,7 +431,7 @@ void MainWindow::initTestTable(int condition)
             passBtn->setProperty("row", i);
 
             // 2. 绑定点击事件，通过 Lambda 明确知道点了哪一行
-            if (condition == Sige5Board) {
+            if (usesManualDecisions(condition)) {
                 passBtn->setText(tr("判定"));
                 passBtn->setObjectName("manualDecision");
                 passBtn->setEnabled(false);
@@ -432,7 +441,7 @@ void MainWindow::initTestTable(int condition)
                     connect(action, &QAction::triggered, this, [this, i, passed]() {
                         if (m_runningThreadsCount || (aging && aging->isRunning())) return;
                         setRowTestResult(i, passed);
-                        const QString detail = tr("[FAIL] LED 闪烁异常，请核对 J4 针号和治具。");
+                        const QString detail = tr("[FAIL] LED 未持续点亮，请核对 J4 针号和治具。");
                         failurePage->updateResult(ui->tableWidget->item(i, 1)->text(), passed ? QString() : detail);
                     });
                 }
@@ -442,8 +451,8 @@ void MainWindow::initTestTable(int condition)
                 this->setRowTestResult(row, true); // 触发更新 UI 状态
             });
 
-            const bool gpio = (condition == 1 || condition == 2 || condition == 4 || condition == 5
-                               || condition == 6 || condition == 7 || condition == Sige1Board || condition == Sige5Board)
+            const bool gpio = (condition == 1 || condition == 4 || condition == 5 || condition == 6
+                               || condition == 7 || condition == Sige1Board || usesManualDecisions(condition))
                               && item.name == QStringLiteral("40PIN测试");
             if (gpio || listening) {
                 const QString command = listening ? item.scriptPath
@@ -474,7 +483,7 @@ void MainWindow::initTestTable(int condition)
                     auto *thread = new TestThread(-1, command, this);
                     connect(thread, &TestThread::testFinished, this,
                         [this, row, listening, passBtn](int, bool success, const QString &errorOutput) {
-                            if (this->condition == Sige5Board) {
+                            if (usesManualDecisions(this->condition)) {
                                 passBtn->setProperty("ready", success);
                                 failurePage->updateResult(ui->tableWidget->item(row, 1)->text(), errorOutput);
                                 if (!success) {
@@ -495,7 +504,7 @@ void MainWindow::initTestTable(int condition)
                         ui->TestButton->setEnabled(true);
                         if (aging) aging->setEnabled(true);
                         startBtn->setEnabled(true);
-                        passBtn->setEnabled(this->condition != Sige5Board || passBtn->property("ready").toBool());
+                        passBtn->setEnabled(!usesManualDecisions(this->condition) || passBtn->property("ready").toBool());
                         thread->deleteLater();
                     });
                     thread->start();
@@ -553,7 +562,7 @@ void MainWindow::on_TestButton_clicked()
         }
     }
 
-    if (condition == Sige5Board) {
+    if (usesManualDecisions(condition)) {
         for (auto *button : ui->tableWidget->findChildren<QWidget *>("manualDecision")) {
             button->setEnabled(false);
             button->setProperty("ready", false);
@@ -597,7 +606,7 @@ void MainWindow::on_TestButton_clicked()
             m_runningThreadsCount--;
             if (m_runningThreadsCount <= 0) {
                 bool awaitingConfirmation = false;
-                if (condition == Sige5Board) {
+                if (usesManualDecisions(condition)) {
                     for (auto *button : ui->tableWidget->findChildren<QWidget *>("manualDecision")) {
                         const bool ready = button->property("ready").toBool();
                         button->setEnabled(ready);
@@ -680,7 +689,7 @@ void MainWindow::on_gpiopass_clicked() {}
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
-    if ((condition == 7 || condition == Sige1Board || condition == Sige5Board) && m_runningThreadsCount > 0) {
+    if ((condition == 7 || condition == Sige1Board || usesManualDecisions(condition)) && m_runningThreadsCount > 0) {
         event->ignore();
         return;
     }

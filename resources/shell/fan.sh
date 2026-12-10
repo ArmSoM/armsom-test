@@ -2,7 +2,7 @@
 
 BOARD_ID=$(tr '\0' '\n' </proc/device-tree/compatible | head -n 1 | cut -d ',' -f2 | cut -d '-' -f2-)
 case "$BOARD_ID" in
-    armsom-sige5)
+    armsom-sige5|armsom-sige7)
         set -- /sys/devices/platform/pwm-fan/hwmon/hwmon*/pwm1
         # 254 is close to full speed and distinct from the thermal cooling levels.
         TEST_PWM=254

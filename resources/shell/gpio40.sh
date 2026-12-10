@@ -10,18 +10,16 @@
 #
 # 执行方法（需先接好LED治具）：
 #   bash gpio40.sh                  仅列出候选GPIO，不操作引脚。
-#   sudo bash gpio40.sh --run-gpio   开始闪烁；界面的“开始”按钮调用此命令。
+#   sudo bash gpio40.sh --run-gpio   持续点亮约10秒；界面的“开始”按钮调用此命令。
 #
 # 共用检测流程：
 #   1. 使用 flock 防止重复并发运行，并读取 debugfs 的 pinmux-pins 检查占用。
 #   2. 仅操作 MUX 和 GPIO 均为 UNCLAIMED、且未被 sysfs 导出的候选引脚；
 #      已占用或无法唯一确认状态的引脚跳过，不强制修改外设复用。
 #      无法读取 pinctrl 信息或没有可用GPIO时，返回失败。
-#   3. 导出可用GPIO并设置输出低电平，然后统一高/低各0.5秒，循环10次，
-#      闪烁约10秒。正常结束、出错或收到可捕获的退出信号时，将本次导出的
-#      GPIO设为输入并释放；不接管其他程序已导出的GPIO，可再次点击开始重测。
-#   4. 脚本执行成功只代表闪烁流程完成，不能自动判定LED是否正常。
-#      界面显示“等待人工确认”，操作员观察后点击“通过”才标记测试通过。
+#   3. 保存可用GPIO原方向和输出电平，统一拉高约10秒；结束或中断时恢复并释放。
+#   4. 脚本执行成功后仍需观察治具，确认LED均持续点亮。
+#      操作员根据治具实际表现，在界面人工判定结果。
 #
 # 依赖：Bash、root权限、flock、sysfs GPIO及可读取的debugfs pinctrl信息。
 export LC_ALL=C
@@ -100,9 +98,11 @@ case "$BOARD_ID" in
     *) echo "[FAIL] 不支持的板型: $BOARD_ID"; exit 1 ;;
 esac
 
-# One implementation for every board. Run in a subshell so EXIT cleanup keeps
-# access to its GPIO list on normal completion, error, and interruption alike.
-gpio40_test() (
+# Keep the EXIT trap's restore state available for the lifetime of this script.
+owned=()
+restore=()
+timer=''
+gpio40_test() {
     fail() { echo "[FAIL] $*"; exit 1; }
     echo "[INFO] $BOARD_ID 40PIN 候选GPIO: $GPIO40"
     [ "${1:-}" = --run-gpio ] || {
@@ -115,20 +115,33 @@ gpio40_test() (
     flock -n 8 || fail '40PIN测试正在运行'
 
     # Rockchip has one controller; Allwinner may have main and R controllers.
-    local pinmux_files=() file gpio val i owned='' lines=()
+    local pinmux_files=() lines=()
+    local file gpio direction value interrupted=0
     for file in /sys/kernel/debug/pinctrl/*/pinmux-pins; do
         [ ! -r "$file" ] || pinmux_files+=("$file")
     done
     [ ${#pinmux_files[@]} -gt 0 ] || fail '无法检查pinctrl占用，拒绝操作GPIO'
-    cleanup_gpio() {
-        local g
-        for g in $owned; do
-            echo in > "/sys/class/gpio/gpio$g/direction" 2>/dev/null || :
-            echo "$g" > /sys/class/gpio/unexport 2>/dev/null || :
+    finish_gpio() {
+        local rc=$? g
+        trap '' INT TERM HUP
+        if [[ -n $timer ]]; then
+            kill "$timer" 2>/dev/null || :
+            wait "$timer" 2>/dev/null || :
+        fi
+        for g in "${owned[@]}"; do
+            if [[ -n ${restore[g]:-} ]]; then
+                echo "${restore[g]}" > "/sys/class/gpio/gpio$g/direction" ||
+                    { echo "[FAIL] GPIO$g 恢复失败"; rc=1; }
+            fi
+            echo "$g" > /sys/class/gpio/unexport ||
+                { echo "[FAIL] GPIO$g 释放失败"; rc=1; }
         done
+        if (( rc == 0 )); then echo '[INFO] 40PIN常亮测试结束，已恢复GPIO，请人工判定'; fi
+        exit "$rc"
     }
-    trap cleanup_gpio EXIT
-    trap 'exit 130' INT TERM HUP
+    trap finish_gpio EXIT
+    # Finish recording a successful export before acting on an interrupt.
+    trap 'interrupted=1' INT TERM HUP
 
     for gpio in $GPIO40; do
         mapfile -t lines < <(grep -h -E "^pin $gpio " "${pinmux_files[@]}")
@@ -142,23 +155,35 @@ gpio40_test() (
             echo "[SKIP] GPIO$gpio 已被占用，不改复用/方向"; continue
         fi
         echo "$gpio" > /sys/class/gpio/export || fail "GPIO$gpio导出失败"
-        owned="$owned $gpio"
-        echo low > "/sys/class/gpio/gpio$gpio/direction" || fail "GPIO$gpio方向设置失败"
-        echo "[INFO] GPIO$gpio 已加入LED测试"
+        owned+=("$gpio")
+        (( interrupted == 0 )) || exit 130
+        read -r direction < "/sys/class/gpio/gpio$gpio/direction" || fail "无法读取GPIO$gpio方向"
+        case "$direction" in
+            in) restore[gpio]=in ;;
+            out)
+                read -r value < "/sys/class/gpio/gpio$gpio/value" || fail "无法读取GPIO$gpio电平"
+                case "$value" in
+                    0) restore[gpio]=low ;;
+                    1) restore[gpio]=high ;;
+                    *) fail "GPIO$gpio电平异常: $value" ;;
+                esac
+                ;;
+            *) fail "GPIO$gpio方向异常: $direction" ;;
+        esac
     done
-    [ -n "$owned" ] || fail '没有可用GPIO'
-    echo '[INFO] LED 将闪烁约10秒，可在结束后再次点击开始重测'
-    for ((i=0; i<10; i++)); do
-        for val in 1 0; do
-            for gpio in $owned; do
-                echo "$val" > "/sys/class/gpio/gpio$gpio/value" || fail "GPIO$gpio写入失败"
-            done
-            sleep 0.5
-        done
+    (( interrupted == 0 )) || exit 130
+    (( ${#owned[@]} )) || fail '没有可用GPIO'
+    for gpio in "${owned[@]}"; do
+        echo high > "/sys/class/gpio/gpio$gpio/direction" || fail "GPIO$gpio点亮失败"
     done
-    cleanup_gpio
-    trap - EXIT INT TERM HUP
-    echo '[INFO] LED闪烁完成，已释放本脚本GPIO；请人工判定40PIN是否通过'
-)
+    echo '[INFO] 40PIN治具LED持续点亮10秒，请观察'
+    sleep 10 &
+    timer=$!
+    trap 'exit 130' INT TERM HUP
+    (( interrupted == 0 )) || exit 130
+    wait "$timer" || fail '40PIN等待中断'
+    timer=''
+    exit 0
+}
 
 gpio40_test "$@"

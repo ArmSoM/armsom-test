@@ -60,8 +60,18 @@ case "$BOARD_ID" in
         fi
         exit "$result"
         ;;
-    "armsom-cm5-io" | "armsom-sige7")
-        # These boards pass if either supported sensor is detected.
+    "armsom-sige7")
+        result=0
+        check_bound_sensor J12 OV13850 ov13850 3-0010 || result=1
+        check_bound_sensor J25 OV13850 ov13850 4-0010 || result=1
+        if [ "$result" -ne 0 ]; then
+            echo "[FAIL] 请检查 J12、J25 的 OV13850 模组、排线和对应的摄像头 overlay"
+        fi
+        exit "$result"
+        ;;
+
+    "armsom-cm5-io")
+        # This board passes if either supported sensor is detected.
         read_probe_log
         if printf '%s\n' "$LOG" | grep -i 'imx219' | grep -Eiq 'Detected IMX000219 sensor|: (imx219 )?probe success|: (imx219 )?sensor found|: found (an? )?imx219'; then
             echo "[PASS] 检测到 IMX219 摄像头"

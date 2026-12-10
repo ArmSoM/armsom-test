@@ -44,7 +44,7 @@ case "$BOARD_ID" in
         DEV="/dev/nvme0n1"
         ;;
     "armsom-sige7")
-        PCIE_BDF="0002:21:00.0"  # 请根据 sige7 的实际 lspci 地址微调
+        PCIE_BDF="0000:01:00.0"
         DEV="/dev/nvme0n1"
         ;;
     "armsom-sige5")

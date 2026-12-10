@@ -38,6 +38,37 @@ case "$BOARD_ID" in
         done
         exit "$result"
         ;;
+    "armsom-sige7")
+        case "${1:-both}" in
+            0|1) ports=$1 ;;
+            both) ports="0 1" ;;
+            *) echo "[FAIL] 无效的网口编号，请使用 0 或 1"; exit 1 ;;
+        esac
+        result=0
+        for port in $ports; do
+            # Sige7 uses an RTL8125 on each of these two PCIe controllers.
+            case "$port" in
+                0) controller=fe170000.pcie ;;
+                1) controller=fe190000.pcie ;;
+            esac
+            iface=""
+            for net in /sys/devices/platform/"$controller"/pci*/*/*/net/*; do
+                [ -d "$net" ] || continue
+                iface=${net##*/}
+                break
+            done
+            if [ -z "$iface" ]; then
+                echo "[FAIL] ethernet$port ($controller) 没有注册网卡，请检查网卡驱动"
+                result=1
+            elif [ "$(cat "/sys/class/net/$iface/carrier" 2>/dev/null)" != 1 ]; then
+                echo "[FAIL] ethernet$port ($iface) 无链路，请检查网线、交换机和网卡 UP 状态"
+                result=1
+            else
+                echo "[PASS] ethernet$port ($iface) 链路已连接，协商 $(cat "/sys/class/net/$iface/speed") Mbps"
+            fi
+        done
+        exit "$result"
+        ;;
     "armsom-sige1")
         # GMAC1为千兆口，RTL8125为2.5G口；按驱动节点取实际网卡名。
         EXPECTED_SPEED=""

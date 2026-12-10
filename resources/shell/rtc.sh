@@ -19,13 +19,13 @@ case "$BOARD_ID" in
     "sige6")
         rtc_string="rtc-hym8563 14-0051"
         ;;
-    "w3" | "cm5-io" | "sige7" | "sige7s" | "armsom-cm7s-io" | *)
+    "w3" | "cm5-io" | "armsom-sige7" | "sige7s" | "armsom-cm7s-io" | *)
         rtc_string="rtc-hym8563 6-0051"
         ;;
 esac
 
-# AIM7 also checks the live RTC and verifies that its counter advances.
-if [ "$BOARD_ID" = "armsom-aim7-io" ] || [ "$BOARD_ID" = "armsom-sige5" ]; then
+# Read the registered hardware clock and verify that its counter advances.
+if [ "$BOARD_ID" = armsom-aim7-io ] || [ "$BOARD_ID" = armsom-sige5 ] || [ "$BOARD_ID" = armsom-sige7 ]; then
     for RTC in /sys/class/rtc/rtc*; do
         [ "$(cat "$RTC/name" 2>/dev/null)" = "$rtc_string" ] || continue
         hwclock --show --rtc "/dev/${RTC##*/}" || exit 1
