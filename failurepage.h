@@ -12,7 +12,7 @@ public:
     explicit FailurePage(QWidget *parent = nullptr);
     void startRun(bool hasTests);
     void addFailure(const QString &testName, const QString &output);
-    void finishRun();
+    void finishRun(bool awaitingConfirmation);
     void updateResult(const QString &testName, const QString &error);
 
 private:

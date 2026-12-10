@@ -7,6 +7,9 @@
 #include <QMenu>
 #include <QHBoxLayout>
 #include <QCloseEvent>
+#include <QGraphicsProxyWidget>
+#include <QGraphicsScene>
+#include <QGraphicsView>
 
 #include <QFile>
 #include <QDebug>
@@ -163,8 +166,10 @@ QList<TestItem> getTestListByBoard(int condition)
                 {"BT测试", AUTO_TEST, "sudo -n sh /opt/armsomtest/shell/bt.sh", nullptr, nullptr},
                 {"RTC测试", AUTO_TEST, "sudo -n sh /opt/armsomtest/shell/rtc.sh", nullptr, nullptr},
                 {"TFCARD测试", AUTO_TEST, "sudo -n sh /opt/armsomtest/shell/tfcard.sh", nullptr, nullptr},
+                {"M.2接口测试", AUTO_TEST, "sudo -n sh /opt/armsomtest/shell/m2.sh", nullptr, nullptr},
                 {"Camera测试", AUTO_TEST, "sudo -n sh /opt/armsomtest/shell/camera.sh", nullptr, nullptr},
-                {"音频测试", LISTENING_TEST, "sudo -n sh /opt/armsomtest/shell/audio.sh", nullptr, nullptr},
+                {"FAN测试", FAN_TEST, "sudo -n sh /opt/armsomtest/shell/fan.sh", nullptr, nullptr},
+                {"音频测试", AUDIO_TEST, "sudo -n sh /opt/armsomtest/shell/audio.sh", nullptr, nullptr},
                 {"40PIN测试", MANUAL_TEST, "", SLOT(on_gpiopass_clicked()), nullptr}
             };
             break;
@@ -194,6 +199,41 @@ QList<TestItem> getTestListByBoard(int condition)
 }
 
 // --- MainWindow 实现 ---
+class FactoryCanvasView final : public QGraphicsView
+{
+public:
+    FactoryCanvasView(QWidget *canvas, const QSize &designSize, QWidget *parent)
+        : QGraphicsView(parent)
+    {
+        setObjectName("factoryCanvasView");
+        setFrameShape(QFrame::NoFrame);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setBackgroundBrush(canvas->palette().window());
+        setRenderHint(QPainter::SmoothPixmapTransform);
+
+        // Keep the original widget coordinates and scale the whole screen together.
+        canvas->setFixedSize(designSize);
+        auto *canvasScene = new QGraphicsScene(this);
+        auto *proxy = canvasScene->addWidget(canvas);
+        proxy->setPos(0, 0);
+        canvasScene->setSceneRect(proxy->boundingRect());
+        setScene(canvasScene);
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QGraphicsView::resizeEvent(event);
+        const QSize area = viewport()->size();
+        if (area.isEmpty()) return;
+        const qreal factor = qMin(area.width() / sceneRect().width(),
+                                  area.height() / sceneRect().height());
+        setTransform(QTransform::fromScale(factor, factor));
+        centerOn(sceneRect().center());
+    }
+};
+
 MainWindow::MainWindow(int boardCondition, QWidget *parent)
     : QMainWindow(parent)
     , ui(new Ui::MainWindow)
@@ -201,6 +241,10 @@ MainWindow::MainWindow(int boardCondition, QWidget *parent)
 {
     ui->setupUi(this);
     initUI();
+    ui->menubar->hide();
+    ui->statusbar->hide();
+    const QSize designSize = size();
+    setCentralWidget(new FactoryCanvasView(takeCentralWidget(), designSize, this));
 }
 
 MainWindow::~MainWindow()
@@ -318,6 +362,11 @@ void MainWindow::initUI()
     });
 }
 
+static bool requiresOutputConfirmation(TestType type)
+{
+    return type == FAN_TEST || type == AUDIO_TEST;
+}
+
 void MainWindow::initTestTable(int condition)
 {
     QList<TestItem> testList = getTestListByBoard(condition);
@@ -339,10 +388,34 @@ void MainWindow::initTestTable(int condition)
         itemName->setData(Qt::UserRole + 1, static_cast<int>(item.type));
         ui->tableWidget->setItem(i, 1, itemName);
 
-        // 第 2 列 & 第 3 列
+        auto *status = new QTableWidgetItem(tr("等待测试"));
+        status->setTextAlignment(Qt::AlignCenter);
+        ui->tableWidget->setItem(i, 3, status);
+
+        // 第 2 列
         if (item.type == AUTO_TEST) {
             ui->tableWidget->setItem(i, 2, new QTableWidgetItem("自动测试"));
-            ui->tableWidget->setItem(i, 3, new QTableWidgetItem("等待测试"));
+        } else if (requiresOutputConfirmation(item.type)) {
+            auto *controls = new QWidget(ui->tableWidget);
+            controls->setObjectName("manualDecision");
+            controls->setProperty("row", i);
+            controls->setEnabled(false);
+            auto *layout = new QHBoxLayout(controls);
+            layout->setContentsMargins(0, 0, 0, 0);
+            layout->setSpacing(2);
+            const QString detail = item.type == FAN_TEST
+                ? tr("[FAIL] 风扇转动或停止异常，请检查风扇和接线。")
+                : tr("[FAIL] 人工试听异常，请逐卡检查声音输出。");
+            for (bool passed : {true, false}) {
+                auto *button = new QPushButton(passed ? tr("通过") : tr("不通过"), controls);
+                layout->addWidget(button, 1);
+                connect(button, &QPushButton::clicked, this, [this, i, passed, detail]() {
+                    if (m_runningThreadsCount || (aging && aging->isRunning())) return;
+                    setRowTestResult(i, passed);
+                    failurePage->updateResult(ui->tableWidget->item(i, 1)->text(), passed ? QString() : detail);
+                });
+            }
+            ui->tableWidget->setCellWidget(i, 2, controls);
         } else if (item.type == MANUAL_TEST || listening) {
             QPushButton *passBtn = new QPushButton("通过", this);
             // 1. 将当前的行号保存到按钮的 dynamic property 中
@@ -356,11 +429,10 @@ void MainWindow::initTestTable(int condition)
                 auto *menu = new QMenu(passBtn);
                 for (bool passed : {true, false}) {
                     auto *action = menu->addAction(passed ? tr("通过") : tr("不通过"));
-                    connect(action, &QAction::triggered, this, [this, i, passed, listening]() {
+                    connect(action, &QAction::triggered, this, [this, i, passed]() {
                         if (m_runningThreadsCount || (aging && aging->isRunning())) return;
                         setRowTestResult(i, passed);
-                        const QString detail = listening ? tr("[FAIL] 人工试听异常，请逐卡检查输出和音箱。")
-                                                         : tr("[FAIL] LED 闪烁异常，请核对 J4 针号和治具。");
+                        const QString detail = tr("[FAIL] LED 闪烁异常，请核对 J4 针号和治具。");
                         failurePage->updateResult(ui->tableWidget->item(i, 1)->text(), passed ? QString() : detail);
                     });
                 }
@@ -432,7 +504,6 @@ void MainWindow::initTestTable(int condition)
             } else {
                 ui->tableWidget->setCellWidget(i, 2, passBtn);
             }
-            ui->tableWidget->setItem(i, 3, new QTableWidgetItem("等待测试"));
         }
     }
 }
@@ -465,7 +536,7 @@ void MainWindow::setRowTestResult(int row, bool isSuccess)
 // 一键测试按钮逻辑
 void MainWindow::on_TestButton_clicked()
 {
-    if (aging && aging->isRunning()) return;
+    if (m_runningThreadsCount || (aging && aging->isRunning())) return;
     if (aging) aging->setEnabled(false);
     ui->TestButton->setEnabled(false);
     m_runningThreadsCount = 0;
@@ -483,7 +554,7 @@ void MainWindow::on_TestButton_clicked()
     }
 
     if (condition == Sige5Board) {
-        for (auto *button : ui->tableWidget->findChildren<QPushButton *>("manualDecision")) {
+        for (auto *button : ui->tableWidget->findChildren<QWidget *>("manualDecision")) {
             button->setEnabled(false);
             button->setProperty("ready", false);
             const int row = button->property("row").toInt();
@@ -510,10 +581,9 @@ void MainWindow::on_TestButton_clicked()
 
         if (scriptPath.isEmpty()) continue;
 
-        // 只有自动测试才显示"测试中..."并自动回填结果
-        // 手动测试（40PIN）只跑脚本，状态栏保持"等待测试"，由人点"通过"按钮
-        int rowForThread = -1;   // 传 -1 让 onTestThreadFinished 不更新 UI
-        if (type == AUTO_TEST) {
+        // 一键执行的项目回填状态，FAN 和音频成功后仍需人工确认。
+        int rowForThread = -1;
+        if (type == AUTO_TEST || requiresOutputConfirmation(type)) {
             QTableWidgetItem *statusItem = new QTableWidgetItem("测试中...");
             statusItem->setTextAlignment(Qt::AlignCenter);
             ui->tableWidget->setItem(i, 3, statusItem);
@@ -526,7 +596,15 @@ void MainWindow::on_TestButton_clicked()
         connect(thread, &TestThread::finished, this, [this, thread]() {
             m_runningThreadsCount--;
             if (m_runningThreadsCount <= 0) {
-                failurePage->finishRun();
+                bool awaitingConfirmation = false;
+                if (condition == Sige5Board) {
+                    for (auto *button : ui->tableWidget->findChildren<QWidget *>("manualDecision")) {
+                        const bool ready = button->property("ready").toBool();
+                        button->setEnabled(ready);
+                        awaitingConfirmation |= ready;
+                    }
+                }
+                failurePage->finishRun(awaitingConfirmation);
                 ui->TestButton->setEnabled(true);
                 if (aging) aging->setEnabled(true);
             }
@@ -541,9 +619,21 @@ void MainWindow::on_TestButton_clicked()
 void MainWindow::onTestThreadFinished(int row, bool isSuccess, const QString &output)
 {
     if (row < 0 || row >= ui->tableWidget->rowCount()) return;
+    auto *name = ui->tableWidget->item(row, 1);
+    const auto type = static_cast<TestType>(name->data(Qt::UserRole + 1).toInt());
+    if (isSuccess && requiresOutputConfirmation(type)) {
+        auto *decision = ui->tableWidget->cellWidget(row, 2);
+        decision->setProperty("ready", true);
+        auto *status = ui->tableWidget->item(row, 3);
+        status->setText(tr("等待人工确认"));
+        status->setToolTip(type == FAN_TEST
+            ? tr("确认风扇实际转动约 10 秒并停止。")
+            : tr("确认本轮播放的各声卡都能正常出声。"));
+        return;
+    }
     setRowTestResult(row, isSuccess);
     if (!isSuccess)
-        failurePage->addFailure(ui->tableWidget->item(row, 1)->text(), output);
+        failurePage->addFailure(name->text(), output);
 }
 
 // 单项手动拉起脚本槽函数示例（用于支持调起测试但不在主列表上自动刷颜色的任务）

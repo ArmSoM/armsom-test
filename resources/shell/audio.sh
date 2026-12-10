@@ -57,21 +57,75 @@ case "$BOARD_ID" in
         exit "$RESULT"
         ;;
     "armsom-sige5")
-        # Select one playback PCM per ALSA card. Capture-only cards cannot play.
-        cards=$(LC_ALL=C aplay -l) || { echo "[FAIL] ALSA 播放设备枚举失败"; exit 1; }
-        pcms=$(printf '%s\n' "$cards" | awk -F'[:, ]+' '/^card [0-9]+:/ {
-            for (i=4; i<NF; i++) if ($i=="device" && !seen[$2]++) {print $2 "," $(i+1); break}
-        }')
-        [ -n "$pcms" ] || { echo "[FAIL] 未发现可播放的 ALSA 声卡"; exit 1; }
-        result=0
-        for pcm in $pcms; do
-            card=$(cat "/proc/asound/card${pcm%,*}/id")
-            echo "[INFO] 播放 $card (plughw:$pcm)，请试听"
-            if ! timeout -k 2 12 aplay -D "plughw:$pcm" -d 5 /opt/armsomtest/audio.wav; then
-                echo "[FAIL] $card (plughw:$pcm) 播放失败，请检查输出连接、占用和 ALSA 报错"
-                result=1
+        test_wav=/opt/armsomtest/audio.wav
+
+        sige5_play() {
+            echo "[INFO] 播放 $1，请试听"
+            if timeout -k 1 8 aplay -N -D "plughw:CARD=$2,DEV=0" -d 5 "$test_wav"; then
+                return 0
             fi
+            echo "[FAIL] $1 播放失败，请检查连接和 ALSA 报错" >&2
+            return 1
+        }
+
+        sige5_headphones() (
+            codec=rockchipes8388c
+            saved_controls=
+            restore_controls() {
+                restore_ok=0
+                while IFS='|' read -r name value; do
+                    [ -n "$name" ] || continue
+                    amixer -q -c "$codec" cset "name=$name" "$value" || restore_ok=1
+                done <<EOF
+$saved_controls
+EOF
+                if [ "$restore_ok" -ne 0 ]; then
+                    echo '[FAIL] 恢复耳机混音器状态失败' >&2
+                fi
+                return "$restore_ok"
+            }
+            trap 'rc=$?; restore_controls || rc=1; exit "$rc"' EXIT
+            trap 'exit 1' HUP INT TERM
+
+            # The Sige5 headphone header uses OUT1 in the SDK's ES8388 profile.
+            while IFS='|' read -r name value; do
+                old=$(amixer -c "$codec" cget "name=$name" | sed -n 's/^[[:space:]]*: values=//p')
+                if [ -z "$old" ]; then
+                    echo "[FAIL] 无法读取耳机混音控件 $name" >&2
+                    exit 1
+                fi
+                saved_controls="$name|$old
+$saved_controls"
+                if ! amixer -q -c "$codec" cset "name=$name" "$value"; then
+                    echo "[FAIL] 无法设置耳机混音控件 $name" >&2
+                    exit 1
+                fi
+            done <<'CONTROLS'
+PCM Volume|152,152
+Output 1 Playback Volume|30,30
+Left Mixer Left Playback Switch|on
+Right Mixer Right Playback Switch|on
+OUT1 Switch|on
+CONTROLS
+            sige5_play 耳机 "$codec"
+        )
+
+        result=0
+        sige5_play HDMI rockchiphdmi || result=1
+        sige5_headphones || result=1
+
+        # The DP card can enumerate even with no cable plugged in.
+        dp_link=unknown
+        for status in /sys/class/drm/card*-DP-*/status; do
+            [ -r "$status" ] || continue
+            read -r dp_link < "$status" || continue
+            [ "$dp_link" = disconnected ] || break
         done
+        if [ "$dp_link" = disconnected ]; then
+            echo '[INFO] DP 未连接，本轮跳过 DP 播放'
+        else
+            sige5_play DP rockchipdp0 || result=1
+        fi
         exit "$result"
         ;;
     "armsom-sige7")

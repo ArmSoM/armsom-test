@@ -21,7 +21,9 @@ int getBoardCondition();
 enum TestType {
     AUTO_TEST,
     MANUAL_TEST,
-    LISTENING_TEST
+    LISTENING_TEST,
+    FAN_TEST,
+    AUDIO_TEST
 };
 
 struct TestItem {

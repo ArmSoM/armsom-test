@@ -52,11 +52,14 @@ void FailurePage::addFailure(const QString &testName, const QString &output)
     summary->setText(tr("测试进行中，已有 %1 项未通过。").arg(failures->topLevelItemCount()));
 }
 
-void FailurePage::finishRun()
+void FailurePage::finishRun(bool awaitingConfirmation)
 {
     const int count = failures->topLevelItemCount();
-    summary->setText(count ? tr("本轮一键测试有 %1 项未通过。").arg(count)
-                           : tr("本轮一键测试全部通过。"));
+    QString text = count ? tr("本轮一键测试有 %1 项未通过。").arg(count)
+                         : tr("本轮自动检查通过。");
+    if (awaitingConfirmation)
+        text += tr("请完成待确认项目的人工判定。");
+    summary->setText(text);
 }
 
 void FailurePage::updateResult(const QString &testName, const QString &error)
