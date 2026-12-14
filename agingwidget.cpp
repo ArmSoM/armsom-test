@@ -70,6 +70,7 @@ AgingWidget::AgingWidget(QWidget *parent) : QWidget(parent), process(new QProces
     connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
             this, &AgingWidget::finished);
     connect(process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        invalidResult = true;
         if (error == QProcess::FailedToStart) {
             renderOutput(process->errorString() + '\n');
             finished(-1, QProcess::CrashExit);
@@ -82,22 +83,35 @@ void AgingWidget::setItemResult(int mode, const QString &text, const QString &co
     results[mode]->setStyleSheet("color: " + color + "; font-weight: bold;");
 }
 
+void AgingWidget::saveLog(const QByteArray &bytes) {
+    if (!logError && (log.write(bytes) != bytes.size() || !log.flush())) {
+        logError = true;
+        if (process->state() != QProcess::NotRunning) stopTest();
+    }
+}
+
 void AgingWidget::consumeOutput() {
     const QByteArray bytes = process->readAllStandardOutput();
     if (bytes.isEmpty()) return;
-    if (log.isOpen()) { log.write(bytes); log.flush(); }
+    saveLog(bytes);
     renderOutput(decoder->toUnicode(bytes));
     pendingLines += bytes;
     int newline;
     static const QRegularExpression resultPattern(
-        "^ARMSOM_AGING_RESULT mode=([1-5]) status=(PASS|FAIL|STOPPED) duration=([0-9]+) elapsed=([0-9]+)$");
+        "^ARMSOM_AGING_RESULT mode=([1-5]) status=(PASS|FAIL|ERROR|STOPPED) duration=7200 elapsed=([0-9]+)$");
     while ((newline = pendingLines.indexOf('\n')) >= 0) {
-        const auto match = resultPattern.match(QString::fromLatin1(pendingLines.left(newline)).trimmed());
-        if (match.hasMatch()) {
-            resultMode = match.captured(1).toInt() - 1;
-            finalResult = match.captured(2);
-            resultDuration = match.captured(3).toLongLong();
-            resultElapsed = match.captured(4).toLongLong();
+        const QByteArray line = pendingLines.left(newline).trimmed();
+        if (line.startsWith("ARMSOM_AGING_RESULT")) {
+            const auto match = resultPattern.match(QString::fromLatin1(line));
+            // Accept a single complete verdict for this run only.
+            if (!finalResult.isEmpty() || !match.hasMatch() || match.captured(1).toInt() != active + 1) {
+                invalidResult = true;
+            } else {
+                finalResult = match.captured(2);
+                bool ok;
+                resultElapsed = match.captured(3).toLongLong(&ok);
+                if (!ok) invalidResult = true;
+            }
         }
         pendingLines.remove(0, newline + 1);
     }
@@ -143,6 +157,8 @@ void AgingWidget::renderOutput(const QString &text) {
 
 void AgingWidget::startTest(int mode) {
     if (active >= 0) return;
+    setItemResult(mode, QStringLiteral("异常"), "#a65e00");
+    state->setText(QStringLiteral("模式 %1 无法启动，请检查脚本和日志目录。").arg(mode + 1));
     QString script = QCoreApplication::applicationDirPath() + "/shell/aging.sh";
     if (!QFile::exists(script)) script = "/opt/armsomtest/shell/aging.sh";
     if (!QFile::exists(script)) {
@@ -160,7 +176,8 @@ void AgingWidget::startTest(int mode) {
     }
     active = mode;
     stopping = false;
-    finalResult.clear(); resultMode = -1; resultDuration = 0; resultElapsed = 0;
+    invalidResult = logError = false;
+    finalResult.clear(); resultElapsed = 0;
     pendingLines.clear(); terminalColumn = 0; escapeState = 0;
     decoder.reset(QTextCodec::codecForName("UTF-8")->makeDecoder());
     elapsed.start();
@@ -188,20 +205,39 @@ void AgingWidget::stopTest() {
 void AgingWidget::finished(int code, QProcess::ExitStatus status) {
     if (active < 0) return;
     consumeOutput();
-    const bool normal = status == QProcess::NormalExit;
-    const bool passed = normal && code == 0 && resultMode == active && finalResult == "PASS"
-                        && resultDuration == 7200 && resultElapsed >= 7200;
-    const bool stopped = normal && code == 130 && resultMode == active && finalResult == "STOPPED";
-    const QString verdict = passed ? QStringLiteral("测试通过") : stopped ? QStringLiteral("已停止（未通过）") : QStringLiteral("测试失败");
-    setItemResult(active, passed ? QStringLiteral("通过") : stopped ? QStringLiteral("已停止") : QStringLiteral("失败"),
-                  passed ? "#168038" : stopped ? "#a65e00" : "#c62828");
-    state->setText(QStringLiteral("模式 %1：").arg(active + 1) + verdict
-                   + (passed || stopped ? QString() : QStringLiteral("（退出码 %1，请检查日志）").arg(code))
-                   + QStringLiteral("；日志：") + log.fileName());
+    const bool valid = status == QProcess::NormalExit && !invalidResult && pendingLines.trimmed().isEmpty();
+    const bool passed = valid && code == 0 && finalResult == "PASS" && resultElapsed >= 7200;
+    const bool failed = valid && code == 1 && finalResult == "FAIL";
+    const bool stopped = valid && code == 130 && finalResult == "STOPPED";
+
+    QString result = QStringLiteral("异常");
+    QString verdict = QStringLiteral("测试异常（退出码 %1，请检查日志）").arg(code);
+    QString color = "#a65e00";
+    if (failed) {
+        result = QStringLiteral("失败");
+        verdict = QStringLiteral("测试失败，请检查日志");
+        color = "#c62828";
+    } else if (stopped || (stopping && passed)) {
+        result = QStringLiteral("已停止");
+        verdict = QStringLiteral("已停止（未通过）");
+    } else if (passed) {
+        result = QStringLiteral("通过");
+        verdict = QStringLiteral("测试通过");
+        color = "#168038";
+    }
+    const QString summary = QStringLiteral("模式 %1：%2；日志：%3").arg(active + 1).arg(verdict, log.fileName());
+    saveLog(("\n" + summary + "\n").toUtf8());
+    log.close();
+    if (logError) {
+        setItemResult(active, QStringLiteral("异常"), "#a65e00");
+        state->setText(QStringLiteral("模式 %1 测试异常，无法完整写入日志。").arg(active + 1));
+    } else {
+        setItemResult(active, result, color);
+        state->setText(summary);
+    }
     const qint64 seconds = qMax(resultElapsed, elapsed.elapsed() / 1000);
     elapsedLabel->setText(QStringLiteral("耗时：%1:%2:%3 / 02:00:00")
         .arg(seconds / 3600, 2, 10, QChar('0')).arg(seconds / 60 % 60, 2, 10, QChar('0')).arg(seconds % 60, 2, 10, QChar('0')));
-    if (log.isOpen()) { log.write(("\n" + state->text() + "\n").toUtf8()); log.close(); }
     buttons[active]->setText(QStringLiteral("开始"));
     active = -1;
     stopping = false;
