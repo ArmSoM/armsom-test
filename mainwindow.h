@@ -16,6 +16,7 @@ QT_END_NAMESPACE
 
 constexpr int Sige1Board = 8;
 constexpr int Sige5Board = 9;
+constexpr int EtaCore3576Board = 10;
 int getBoardCondition();
 
 enum TestType {

@@ -13,6 +13,7 @@ int main(int argc, char *argv[])
     QApplication a(argc, argv);
     MainWindow w(boardCondition);
     w.show();
-    w.setWindowTitle("ArmSoM产测软件v1.0.3");
+    w.setWindowTitle(boardCondition == EtaCore3576Board
+                     ? "ArmSoM 产测软件  ·  ETA-CORE3576" : "ArmSoM产测软件v1.0.3");
     return a.exec();
 }

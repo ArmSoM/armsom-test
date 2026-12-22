@@ -1,3 +1,13 @@
+armsom-test (1.0.3+eta4) bookworm; urgency=medium
+
+  * Add ETA-CORE3576 production tests and connector-level diagnostics.
+  * Reuse the ArmSoM DDR aging workflow, NVMe, TF card and PWM fan tests.
+  * Use shell tests, two CAN responders and a ten-second fan spin followed by stop.
+  * Isolate all ETA tests under shell/eta-core3576, keeping stock board scripts unchanged.
+  * Install only the scripts for the selected board family.
+
+ -- ETA-CORE3576 local build <builder@localhost>  Mon, 21 Dec 2026 16:40:00 +0800
+
 armsom-test (1.0.3) bookworm; urgency=medium
 
   [ luolongji ]

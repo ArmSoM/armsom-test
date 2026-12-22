@@ -32,6 +32,7 @@ int getBoardCondition()
     // Allwinner Sige6 may use "armsom,sige6" without a Rockchip SoC prefix.
     // Check every compatible entry before the legacy SoC-prefix parsing.
     for (const QByteArray &entry : data.split('\0')) {
+        if (entry == "eta,core3576") return EtaCore3576Board;
         const QString compatibleId = QString::fromUtf8(entry).trimmed().section(',', -1);
         if (compatibleId == "rk3576-armsom-sige5" || compatibleId == "rk3588-armsom-sige5")
             return Sige5Board;
@@ -73,11 +74,27 @@ int getBoardCondition()
     }
 }
 
+static const QString etaShellDir = QStringLiteral("/opt/armsomtest/shell/eta-core3576/");
+
 QList<TestItem> getTestListByBoard(int condition)
 {
     QList<TestItem> items;
 
     switch (condition) {
+        case EtaCore3576Board: {
+            const QString run = QStringLiteral("sudo -n bash ") + etaShellDir;
+            items = {
+                {"USB", AUTO_TEST, run + "usb.sh", nullptr, nullptr},
+                {"以太网GMAC0", AUTO_TEST, run + "eth.sh gmac0", nullptr, nullptr},
+                {"以太网GMAC1", AUTO_TEST, run + "eth.sh gmac1", nullptr, nullptr},
+                {"UART", AUTO_TEST, run + "uart.sh", nullptr, nullptr},
+                {"CAN", AUTO_TEST, run + "can.sh", nullptr, nullptr},
+                {"M.2", AUTO_TEST, run + "m2.sh", nullptr, nullptr},
+                {"TFCard", AUTO_TEST, run + "tfcard.sh", nullptr, nullptr},
+                {"FAN", FAN_TEST, run + "fan.sh", nullptr, nullptr}
+            };
+            break;
+        }
         case 1: // armsom-cm5-io
             items = {
                 {"USB测试",      AUTO_TEST,   "sudo sh /opt/armsomtest/shell/usb.sh",    nullptr, nullptr},
@@ -261,6 +278,26 @@ void MainWindow::initUI()
 {
     // 2. 根据 condition 显示对应的板卡图片
     switch (this->condition) {
+        case EtaCore3576Board: {
+            ui->label_2->setGeometry(75, 112, 500, 394);
+            ui->label_2->setScaledContents(false);
+            ui->label_2->setAlignment(Qt::AlignCenter);
+            ui->label_2->setPixmap(QPixmap(":/images/eta-core3576.png").scaled(
+                ui->label_2->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            auto *model = new QLabel("ETA-CORE3576", ui->centralwidget);
+            model->setGeometry(74, 66, 500, 42);
+            model->setAlignment(Qt::AlignCenter);
+            model->setStyleSheet("font-size: 26px; font-weight: bold; color: #193456;");
+            auto *guide = new QLabel(ui->centralwidget);
+            guide->setGeometry(72, 522, 515, 184);
+            guide->setStyleSheet("font-size: 16px; color: #193456;");
+            guide->setText(tr("<b>USB</b>　J13 接 U 盘，J14 接键盘或鼠标。<br>"
+                              "<b>UART</b>　CN3、CN4、CN5 各自短接 2、3 脚。<br>"
+                              "<b>CAN</b>　CN1 接应答器 A，CN2 接应答器 B。<br>"
+                              "　　　 两路同时接好，一键测试即可。<br>"
+                              "<b>FAN</b>　确认 J2 风扇转动 10 秒后停止。"));
+            break;
+        }
         case 1:
             ui->label_2->setPixmap(QPixmap(":/images/armsom-cm5-io.png"));
             break;
@@ -301,7 +338,9 @@ void MainWindow::initUI()
     }
 
     // 3. 设置表格属性
-    ui->tableWidget->setGeometry(650, 67, 450, 560);
+    const bool eta = condition == EtaCore3576Board;
+    const int panelWidth = eta ? 585 : 450;
+    ui->tableWidget->setGeometry(650, 67, panelWidth, 560);
     ui->tableWidget->setColumnCount(4);
     ui->tableWidget->horizontalHeader()->setFixedHeight(40);
     ui->tableWidget->horizontalHeader()->setStretchLastSection(true);
@@ -320,7 +359,7 @@ void MainWindow::initUI()
     ui->tableWidget->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
     ui->tableWidget->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
 
-    ui->tableWidget->verticalHeader()->setDefaultSectionSize(37);
+    ui->tableWidget->verticalHeader()->setDefaultSectionSize(eta ? 64 : 37);
     ui->tableWidget->verticalHeader()->setVisible(false);
     ui->tableWidget->setEditTriggers(QAbstractItemView::NoEditTriggers);
 
@@ -329,14 +368,14 @@ void MainWindow::initUI()
 
     auto *tabs = new QTabBar(ui->centralwidget);
     tabs->setObjectName("testTabs");
-    tabs->setGeometry(650, 30, 450, 30);
+    tabs->setGeometry(650, 30, panelWidth, 30);
     tabs->setExpanding(false);
     const int functionTab = tabs->addTab(tr("功能测试"));
     int agingTab = -1;
-    const QRect pageArea(650, 67, 450, 644);
+    const QRect pageArea(650, 67, panelWidth, 644);
     if (condition != 4) {
         agingTab = tabs->addTab(tr("老化测试"));
-        aging = new AgingWidget(ui->centralwidget);
+        aging = new AgingWidget(ui->centralwidget, eta ? etaShellDir + "aging.sh" : QString());
         aging->setGeometry(pageArea);
         aging->hide();
         connect(aging, &AgingWidget::runningChanged, this, [this](bool running) {
@@ -351,6 +390,7 @@ void MainWindow::initUI()
 
     auto *detailsButton = new QPushButton(tr("查看报错"), ui->centralwidget);
     detailsButton->setObjectName("failureDetailsButton");
+    if (eta) ui->TestButton->setGeometry(719, 650, 215, 58);
     const QRect runButton = ui->TestButton->geometry();
     detailsButton->setGeometry(runButton.translated(runButton.width() + 16, 0));
     connect(detailsButton, &QPushButton::clicked, tabs, [tabs, failureTab]() {
@@ -368,7 +408,7 @@ void MainWindow::initUI()
 
 static bool usesManualDecisions(int condition)
 {
-    return condition == 2 || condition == Sige5Board;
+    return condition == 2 || condition == Sige5Board || condition == EtaCore3576Board;
 }
 
 static bool requiresOutputConfirmation(TestType type)
@@ -412,7 +452,9 @@ void MainWindow::initTestTable(int condition)
             auto *layout = new QHBoxLayout(controls);
             layout->setContentsMargins(0, 0, 0, 0);
             layout->setSpacing(2);
-            const QString detail = item.type == FAN_TEST
+            const QString detail = condition == EtaCore3576Board
+                ? tr("[FAIL] J2 / FAN 风扇转动或停止异常，请检查风扇和接线。")
+                : item.type == FAN_TEST
                 ? tr("[FAIL] 风扇转动或停止异常，请检查风扇和接线。")
                 : tr("[FAIL] 人工试听异常，请逐卡检查声音输出。");
             for (bool passed : {true, false}) {
@@ -590,10 +632,16 @@ void MainWindow::on_TestButton_clicked()
 
         if (scriptPath.isEmpty()) continue;
 
+        if (condition == EtaCore3576Board) {
+            for (int col = 0; col < 4; ++col) {
+                if (auto *cell = ui->tableWidget->item(i, col)) cell->setBackground(QBrush());
+            }
+        }
         // 一键执行的项目回填状态，FAN 和音频成功后仍需人工确认。
         int rowForThread = -1;
         if (type == AUTO_TEST || requiresOutputConfirmation(type)) {
-            QTableWidgetItem *statusItem = new QTableWidgetItem("测试中...");
+            QTableWidgetItem *statusItem = new QTableWidgetItem(
+                condition == EtaCore3576Board && type == FAN_TEST ? tr("试转 10 秒") : tr("测试中..."));
             statusItem->setTextAlignment(Qt::AlignCenter);
             ui->tableWidget->setItem(i, 3, statusItem);
             rowForThread = i;
@@ -635,7 +683,9 @@ void MainWindow::onTestThreadFinished(int row, bool isSuccess, const QString &ou
         decision->setProperty("ready", true);
         auto *status = ui->tableWidget->item(row, 3);
         status->setText(tr("等待人工确认"));
-        status->setToolTip(type == FAN_TEST
+        status->setToolTip(condition == EtaCore3576Board
+            ? tr("确认 J2 风扇转动 10 秒后停止。")
+            : type == FAN_TEST
             ? tr("确认风扇实际转动约 10 秒并停止。")
             : tr("确认本轮播放的各声卡都能正常出声。"));
         return;

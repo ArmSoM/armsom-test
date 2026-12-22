@@ -12,7 +12,7 @@
 class AgingWidget : public QWidget {
     Q_OBJECT
 public:
-    explicit AgingWidget(QWidget *parent = nullptr);
+    explicit AgingWidget(QWidget *parent = nullptr, const QString &scriptPath = QString());
     bool isRunning() const { return active >= 0; }
     void stopTest();
 signals:
@@ -24,6 +24,7 @@ private:
     void saveLog(const QByteArray &bytes);
     void renderOutput(const QString &text);
     void setItemResult(int mode, const QString &text, const QString &color);
+    const QString scriptPath;
     QProcess *process;
     QPushButton *buttons[5];
     QLabel *results[5];

@@ -46,8 +46,19 @@ icons.path = /usr/share/icons/hicolor/512x512/apps
 icons.files   = resources/ArmSoM.png
 audio.path = /opt/armsomtest
 audio.files   = resources/audio.wav
-testscripts.path = /opt/armsomtest
-testscripts.files = resources/shell
+# Native builds detect the ETA board. Set ARMSOM_TEST_BOARD explicitly for cross builds.
+isEmpty(ARMSOM_TEST_BOARD): ARMSOM_TEST_BOARD = $$(ARMSOM_TEST_BOARD)
+isEmpty(ARMSOM_TEST_BOARD):!cross_compile:exists(/proc/device-tree/compatible) {
+    system("grep -zFxq 'eta,core3576' /proc/device-tree/compatible"): ARMSOM_TEST_BOARD = eta-core3576
+}
+testscripts.path = /opt/armsomtest/shell
+testscripts.CONFIG += nostrip
+equals(ARMSOM_TEST_BOARD, eta-core3576) {
+    testscripts.path = /opt/armsomtest/shell/eta-core3576
+    testscripts.files = $$files($$PWD/resources/shell/eta-core3576/*.sh)
+} else {
+    testscripts.files = $$files($$PWD/resources/shell/*.sh)
+}
 INSTALLS     += desktop icons audio testscripts
 
 RESOURCES += \

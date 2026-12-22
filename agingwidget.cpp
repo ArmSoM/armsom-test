@@ -13,7 +13,8 @@
 #include <QScrollBar>
 #include <unistd.h>
 
-AgingWidget::AgingWidget(QWidget *parent) : QWidget(parent), process(new QProcess(this)),
+AgingWidget::AgingWidget(QWidget *parent, const QString &scriptPath)
+    : QWidget(parent), scriptPath(scriptPath), process(new QProcess(this)),
     decoder(QTextCodec::codecForName("UTF-8")->makeDecoder()) {
     auto *layout = new QVBoxLayout(this);
     auto *hint = new QLabel(QStringLiteral("每项独立测试 2 小时，满足标准后仅该项显示通过。\n再次点击可停止；提前停止不算通过。"), this);
@@ -159,8 +160,11 @@ void AgingWidget::startTest(int mode) {
     if (active >= 0) return;
     setItemResult(mode, QStringLiteral("异常"), "#a65e00");
     state->setText(QStringLiteral("模式 %1 无法启动，请检查脚本和日志目录。").arg(mode + 1));
-    QString script = QCoreApplication::applicationDirPath() + "/shell/aging.sh";
-    if (!QFile::exists(script)) script = "/opt/armsomtest/shell/aging.sh";
+    QString script = scriptPath;
+    if (script.isEmpty()) {
+        script = QCoreApplication::applicationDirPath() + "/shell/aging.sh";
+        if (!QFile::exists(script)) script = "/opt/armsomtest/shell/aging.sh";
+    }
     if (!QFile::exists(script)) {
         QMessageBox::warning(this, QStringLiteral("老化测试"), QStringLiteral("找不到脚本：") + script);
         return;
